@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<response>
+  <status><code>200</code><text>ok</text></status>
+  <data>
+    <texto>
+      <bloque id="pr" tipo="preambulo" titulo="[preambulo]">
+        <version id_norma="BOE-A-2018-16673"><p class="parrafo">Preámbulo.</p></version>
+      </bloque>
+      <bloque id="ti" tipo="encabezado" titulo="TÍTULO I">
+        <version id_norma="BOE-A-2018-16673">
+          <p class="titulo_num">TÍTULO I</p>
+          <p class="titulo_tit">Disposiciones generales</p>
+        </version>
+      </bloque>
+      <bloque id="a7" tipo="precepto" titulo="Artículo 7">
+        <version id_norma="BOE-A-2018-16673" fecha_vigencia="20181207">
+          <p class="articulo">Artículo 7. Consentimiento de los menores de edad.</p>
+          <p class="parrafo">1. Versión antigua.</p>
+        </version>
+        <version id_norma="BOE-A-2099-00001" fecha_vigencia="20990101">
+          <p class="articulo">Artículo 7. Consentimiento de los menores de edad.</p>
+          <p class="parrafo">1. El consentimiento de un menor solo podrá fundarse en su consentimiento cuando sea mayor de catorce años.</p>
+        </version>
+      </bloque>
+      <bloque id="a5-12" tipo="precepto" titulo="Artículo 53 bis">
+        <version id_norma="BOE-A-2018-16673">
+          <p class="articulo">Artículo 53 bis. Actuaciones de investigación a través de sistemas digitales.</p>
+          <p class="parrafo">Texto del 53 bis.</p>
+        </version>
+      </bloque>
+      <bloque id="da" tipo="precepto" titulo="Disposición adicional primera">
+        <version id_norma="BOE-A-2018-16673">
+          <p class="articulo">Disposición adicional primera. Medidas de seguridad en el ámbito del sector público.</p>
+          <p class="parrafo">Texto de la disposición.</p>
+        </version>
+      </bloque>
+    </texto>
+  </data>
+</response>

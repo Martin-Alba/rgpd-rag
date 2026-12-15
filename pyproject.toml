@@ -1,0 +1,48 @@
+[project]
+name = "rgpd-rag"
+version = "0.1.0"
+description = "Preguntas sobre el RGPD y la LOPDGDD respondidas con cita del artículo exacto (RAG con búsqueda híbrida y evaluación)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Martín Alba" }]
+dependencies = [
+    "anthropic>=0.80",
+    "fastapi>=0.115",
+    "httpx>=0.27",
+    "mcp>=2.3.0",
+    "pgvector>=0.3",
+    "psycopg[binary]>=3.2",
+    "sentence-transformers>=3.0",
+    "torch>=2.4",
+    "uvicorn>=0.30",
+]
+
+[project.scripts]
+rgpd-rag = "rgpd_rag.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# En Linux (CI, servidores) se instala torch sin CUDA: ~200 MB en vez de ~2 GB.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

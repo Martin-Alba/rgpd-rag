@@ -1,0 +1,382 @@
+import json
+
+import httpx
+import pytest
+
+from rgpd_rag import library as library_module
+from rgpd_rag.agent import Researcher, ToolCall, rule_tags
+from rgpd_rag.generation import Answer, Citation, GenerationError, Segment
+from rgpd_rag.library import Library, format_read, format_search, normalize_id
+from rgpd_rag.pipeline import only_recitals, respond
+from rgpd_rag.sources import Article
+
+
+def art(id_: str, *paragraphs: str) -> Article:
+    return Article(
+        id_, id_.split("-")[0], "articulo", "", id_, "", "", list(paragraphs or ["1. Texto."])
+    )
+
+
+CORPUS = {
+    a.id: a
+    for a in [
+        art("RGPD-art-6", "1. Licitud: consentimiento, contrato…", "2. Los Estados…"),
+        art("RGPD-cons-40", "Para ser lícito…"),
+        art("RGPD-art-9", "1. Prohibido tratar datos de salud…", "2. Salvo…"),
+        art("LOPDGDD-art-8", "1. Obligación legal…"),
+    ]
+}
+
+
+class FakeLibrary(Library):
+    def __init__(self, exclude=()):
+        self.exclude = set(exclude)
+        self.searches = []
+
+    def search(self, query, k=6):
+        self.searches.append(query)
+        hits = ["RGPD-cons-40", "RGPD-art-6"] if "licitud" in query else ["RGPD-cons-40"]
+        return [CORPUS[i] for i in hits if i not in self.exclude][:k]
+
+    def read(self, refs):
+        ids = [normalize_id(r) for r in refs]
+        found = [CORPUS[i] for i in dict.fromkeys(ids) if i in CORPUS and i not in self.exclude]
+        missing = [
+            r for r, i in zip(refs, ids, strict=True) if i not in CORPUS or i in self.exclude
+        ]
+        return found, missing
+
+
+class Scripted:
+    """Sesión de agente con respuestas fijadas de antemano."""
+
+    def __init__(self, turns):
+        self.turns = list(turns)
+        self.results, self.users = [], []
+        self.input_tokens = self.output_tokens = 0
+
+    def next(self):
+        calls = self.turns.pop(0) if self.turns else []
+        return "", [ToolCall(f"c{n}", name, args) for n, (name, args) in enumerate(calls)]
+
+    def add_results(self, results):
+        self.results.append(results)
+
+    def add_user(self, text):
+        self.users.append(text)
+
+
+class LLM:
+    model = "fake"
+
+    def __init__(self, *turns):
+        self.session = Scripted(turns)
+
+    def agent_session(self, system, user, tools):
+        self.first_message = user
+        assert {t["name"] for t in tools} == {"buscar", "leer", "terminar"}
+        return self.session
+
+
+@pytest.mark.parametrize(
+    ("ref", "expected"),
+    [
+        ("RGPD-art-6", "RGPD-art-6"),
+        ("[RGPD-art-6.1]", "RGPD-art-6"),
+        ("RGPD art. 6", "RGPD-art-6"),
+        ("artículo 53 bis LOPDGDD", "LOPDGDD-art-53-bis"),
+        ("considerando 40 del Reglamento", "RGPD-cons-40"),
+        ("LOPDGDD-da-17", "LOPDGDD-da-17"),
+        ("algo raro", "algo raro"),
+    ],
+)
+def test_normalize_id(ref, expected):
+    assert normalize_id(ref) == expected
+
+
+def test_rule_tags_accepts_several():
+    assert rule_tags("[RGPD-art-9.1], RGPD-art-9.2 y LOPDGDD-da-17.1") == [
+        "RGPD-art-9.1",
+        "RGPD-art-9.2",
+        "LOPDGDD-da-17.1",
+    ]
+
+
+def test_formatting_for_the_model():
+    listing = format_search([CORPUS["RGPD-art-6"]], already_read=["RGPD-art-6"])
+    assert listing == "- RGPD-art-6: RGPD · RGPD-art-6 [ya leído]"
+    text = format_read([CORPUS["RGPD-art-6"]], ["RGPD-art-99"])
+    assert "[RGPD-art-6.1] 1. Licitud" in text and "No encontrados: RGPD-art-99" in text
+
+
+def test_agent_searches_reads_and_finishes_with_a_grounded_rule():
+    llm = LLM(
+        [("buscar", {"consulta": "licitud del tratamiento"})],
+        [("leer", {"ids": ["RGPD-art-6", "LOPDGDD art. 8"]})],
+        [("terminar", {"regla": "[RGPD-art-6.1]", "articulos": ["LOPDGDD-art-8", "RGPD-art-6"]})],
+    )
+    research = Researcher(FakeLibrary(), llm).research(
+        "¿Sin permiso?", [CORPUS["RGPD-cons-40"]], "la regla"
+    )
+    assert research.sufficient and research.rule == "RGPD-art-6.1"
+    assert [a.id for a in research.articles] == ["RGPD-art-6", "LOPDGDD-art-8"]  # la regla, primero
+    assert [s.tool for s in research.steps] == ["buscar", "leer", "terminar"]
+    assert "Falta: la regla" in llm.first_message
+    assert "[Pasos restantes: 5]" in llm.session.results[0][0][1]
+
+
+@pytest.mark.parametrize(
+    "rule",
+    ["RGPD-cons-40.1", "RGPD-art-9.1", ""],  # considerando · artículo no leído · vacía
+)
+def test_agent_result_without_a_valid_rule_is_insufficient(rule):
+    llm = LLM(
+        [("leer", {"ids": ["RGPD-cons-40", "RGPD-art-6"]})],
+        [
+            (
+                "terminar",
+                {"regla": rule, "articulos": ["RGPD-cons-40"], "falta": "x" if not rule else ""},
+            )
+        ],
+    )
+    research = Researcher(FakeLibrary(), llm).research("¿?", [])
+    assert not research.sufficient and research.articles == [] and research.missing
+
+
+def test_agent_gives_up_when_it_runs_out_of_steps():
+    llm = LLM(*[[("buscar", {"consulta": "algo"})]] * 3)
+    research = Researcher(FakeLibrary(), llm, max_steps=3).research("¿?", [])
+    assert not research.sufficient and "pasos" in research.missing
+    assert "[Último paso: llama a `terminar`.]" in llm.session.results[-1][0][1]
+
+
+def test_agent_is_nudged_once_when_it_does_not_use_tools():
+    llm = LLM([], [])
+    research = Researcher(FakeLibrary(), llm).research("¿?", [])
+    assert len(llm.session.users) == 1 and not research.sufficient
+
+
+def test_hidden_articles_cannot_be_read_by_the_agent():
+    llm = LLM(
+        [("leer", {"ids": ["RGPD-art-6"]})],
+        [("terminar", {"regla": "RGPD-art-6.1", "articulos": ["RGPD-art-6"]})],
+    )
+    research = Researcher(FakeLibrary(exclude={"RGPD-art-6"}), llm).research("¿?", [])
+    assert not research.sufficient
+    assert "No encontrados: RGPD-art-6" in llm.session.results[0][0][1]
+
+
+def test_library_read_goes_to_the_database(monkeypatch):
+    seen = {}
+
+    def fake_get_articles(conn, ids):
+        seen["ids"] = ids
+        return {i: CORPUS[i] for i in ids if i in CORPUS}
+
+    monkeypatch.setattr(library_module.db, "get_articles", fake_get_articles)
+    lib = Library(type("R", (), {"conn": None})(), exclude={"RGPD-art-9"})
+    found, missing = lib.read(["RGPD art. 6", "RGPD-art-9", "RGPD-art-6.2"])
+    assert seen["ids"] == ["RGPD-art-6"]
+    assert [a.id for a in found] == ["RGPD-art-6"] and missing == ["RGPD-art-9"]
+
+
+# --- recorrido completo ---
+
+
+class PipelineGen(LLM):
+    def __init__(self, verdict, answer_ids, *turns):
+        super().__init__(*turns)
+        self.verdict, self.answer_ids, self.answered_with = verdict, answer_ids, []
+
+    def check(self, question, articles):
+        return self.verdict
+
+    def answer(self, question, articles):
+        self.answered_with.append([a.id for a in articles])
+        cits = [Citation(i, i, "", 0, 1) for i in self.answer_ids.pop(0)]
+        return Answer([Segment("Respuesta.", cits)], "fake")
+
+
+def test_pipeline_answers_directly_when_the_check_passes():
+    gen = PipelineGen("REGLA: [RGPD-cons-40.1]\nSUFICIENTE: sí", [["RGPD-art-6"]])
+    lib = FakeLibrary()
+    # el considerando no cuenta como regla → no basta → agente sin pasos → «no basta»
+    r = respond("¿?", lib, gen, agent="fallback", max_steps=1)
+    assert r.research is not None and r.answer.insufficient
+    gen = PipelineGen("REGLA: [RGPD-art-6.1]\nSUFICIENTE: sí", [["RGPD-art-6"]])
+    r = respond("¿licitud?", lib, gen)
+    assert r.research is None and not r.answer.insufficient and "check" in r.timings_ms
+
+
+def test_pipeline_discards_answers_backed_only_by_recitals_and_runs_the_agent():
+    gen = PipelineGen(
+        "REGLA: [RGPD-art-6.1]\nSUFICIENTE: sí",
+        [["RGPD-cons-40"], ["RGPD-art-6"]],
+        [("leer", {"ids": ["RGPD-art-6"]})],
+        [("terminar", {"regla": "RGPD-art-6.1", "articulos": ["RGPD-art-6"]})],
+    )
+    r = respond("¿licitud sin permiso?", FakeLibrary(), gen)
+    assert r.discarded is not None and r.research.sufficient
+    assert gen.answered_with == [["RGPD-cons-40", "RGPD-art-6"], ["RGPD-art-6"]]
+    assert r.answer.cited_ids == ["RGPD-art-6"]
+    assert {"discarded_generation", "agent", "generation"} <= set(r.timings_ms)
+
+
+def test_pipeline_modes():
+    gen = PipelineGen("SUFICIENTE: no\nFALTA: el art. 6", [])
+    r = respond("¿?", FakeLibrary(), gen, agent="off")
+    assert r.answer.insufficient and r.research is None and "art. 6" in r.answer.text
+    with pytest.raises(GenerationError, match="AGENT"):
+        respond("¿?", FakeLibrary(), gen, agent="siempre")
+
+
+def test_only_recitals():
+    def answer(*ids):
+        return Answer([Segment("x", [Citation(i, i, "", 0, 1) for i in ids])], "m")
+
+    assert only_recitals(answer("RGPD-cons-40", "RGPD-cons-46"))
+    assert not only_recitals(answer("RGPD-cons-40", "RGPD-art-6"))
+    assert not only_recitals(answer())  # sin citas: no se puede decir
+
+
+# --- sesiones de cada proveedor ---
+
+
+def test_openai_session_round_trip():
+    from rgpd_rag.openai_compatible import OpenAICompatibleGenerator
+
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "leer",
+                                        "arguments": '{"ids": ["RGPD-art-6"]}',
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 5},
+            },
+        )
+
+    gen = OpenAICompatibleGenerator(
+        "http://llm.test/v1", "m", transport=httpx.MockTransport(handler)
+    )
+    session = gen.agent_session(
+        "sistema",
+        "pregunta",
+        [{"name": "leer", "description": "d", "parameters": {"type": "object"}}],
+    )
+    _, calls = session.next()
+    assert calls == [ToolCall("call_1", "leer", {"ids": ["RGPD-art-6"]})]
+    assert bodies[0]["tools"][0]["function"]["name"] == "leer"
+    session.add_results([(calls[0], "texto")])
+    session.next()
+    sent = bodies[1]["messages"]
+    assert sent[2]["role"] == "assistant" and sent[2]["tool_calls"][0]["id"] == "call_1"
+    assert sent[3] == {"role": "tool", "tool_call_id": "call_1", "content": "texto"}
+    assert session.input_tokens == 100
+
+
+def test_claude_session_round_trip_through_the_sdk():
+    import anthropic
+    import httpx2
+
+    from rgpd_rag.generation import ClaudeGenerator
+
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(
+            200,
+            json={
+                "id": "msg",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-opus-5-5",
+                "stop_reason": "tool_use",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 40, "output_tokens": 8},
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_1",
+                        "name": "buscar",
+                        "input": {"consulta": "licitud"},
+                    }
+                ],
+            },
+        )
+
+    client = anthropic.Anthropic(
+        api_key="test", http_client=httpx2.Client(transport=httpx2.MockTransport(handler))
+    )
+    gen = ClaudeGenerator("claude-opus-5-5", client)
+    session = gen.agent_session(
+        "sistema",
+        "pregunta",
+        [{"name": "buscar", "description": "d", "parameters": {"type": "object"}}],
+    )
+    _, calls = session.next()
+    assert calls == [ToolCall("toolu_1", "buscar", {"consulta": "licitud"})]
+    assert bodies[0]["tools"] == [
+        {"name": "buscar", "description": "d", "input_schema": {"type": "object"}}
+    ]
+    assert bodies[0]["system"] == "sistema"
+    session.add_results([(calls[0], "- RGPD-art-6: Licitud")])
+    session.next()
+    last = bodies[1]["messages"][-1]
+    assert last["content"] == [
+        {"type": "tool_result", "tool_use_id": "toolu_1", "content": "- RGPD-art-6: Licitud"}
+    ]
+    assert bodies[1]["messages"][1]["content"][0]["type"] == "tool_use"
+
+
+def test_repeated_searches_are_not_run_again():
+    llm = LLM(
+        [("buscar", {"consulta": "Licitud"})],
+        [("buscar", {"consulta": "licitud"})],
+        [("terminar", {"regla": "", "articulos": []})],
+    )
+    lib = FakeLibrary()
+    research = Researcher(lib, llm).research("¿?", [])
+    assert lib.searches == ["Licitud"]
+    assert research.steps[1].result == "búsqueda repetida"
+    assert "Ya hiciste esta búsqueda" in llm.session.results[1][0][1]
+
+
+def test_reading_stops_at_the_context_budget_and_does_not_repeat_text():
+    big = art("RGPD-art-4", "x" * 900)
+    CORPUS["RGPD-art-4"] = big
+    try:
+        llm = LLM(
+            [("leer", {"ids": ["RGPD-art-6"]})],
+            [("leer", {"ids": ["RGPD-art-6", "RGPD-art-4"]})],
+            [("terminar", {"regla": "RGPD-art-6.1", "articulos": ["RGPD-art-6", "RGPD-art-4"]})],
+        )
+        # Cabe el art. 6 (~110 caracteres) pero no además el 4 (~920).
+        research = Researcher(FakeLibrary(), llm, max_read_chars=500).research("¿?", [])
+    finally:
+        del CORPUS["RGPD-art-4"]
+    second = llm.session.results[1][0][1]
+    assert "Ya leídos antes (el texto está más arriba): RGPD-art-6." in second
+    assert "No leídos por límite de contexto: RGPD-art-4." in second
+    assert "[RGPD-art-6.1]" not in second  # no se repite el texto
+    assert research.steps[1].result == "nada nuevo (límite de lectura: RGPD-art-4)"
+    assert [a.id for a in research.articles] == ["RGPD-art-6"]  # el 4 no se leyó: no cuenta

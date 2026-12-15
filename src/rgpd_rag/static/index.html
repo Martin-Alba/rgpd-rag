@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RGPD RAG</title>
+<style>
+  :root {
+    --ink: #17171a; --muted: #67666b; --rule: #dedcd7; --bg: #fbfaf7; --panel: #fff;
+    --accent: #1f4fd1; --mark: #fff1b8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #ecebe8; --muted: #a09fa6; --rule: #34343a; --bg: #141416; --panel: #1c1c20;
+            --accent: #8fb0ff; --mark: #4a3f12; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 16px 64px; }
+  header h1 { font-size: 1.35rem; margin: 0; letter-spacing: -0.01em; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: .92rem; }
+  form { margin: 24px 0 8px; display: flex; gap: 8px; }
+  textarea { flex: 1; resize: vertical; min-height: 52px; padding: 12px 14px; font: inherit;
+             color: inherit; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; }
+  button { font: inherit; padding: 0 20px; border: 0; border-radius: 8px; cursor: pointer;
+           background: var(--ink); color: var(--bg); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 28px; }
+  .examples button { background: transparent; color: var(--muted); border: 1px solid var(--rule);
+                     font-weight: 400; font-size: .85rem; padding: 4px 10px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+       margin: 0 0 10px; }
+  #answer { white-space: pre-wrap; }
+  sup a { color: var(--accent); text-decoration: none; font-weight: 600; padding: 0 1px; cursor: pointer; }
+  .meta { margin-top: 16px; color: var(--muted); font-size: .8rem; }
+  .source { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px;
+            padding: 12px 14px; margin-bottom: 10px; }
+  .source.active { border-color: var(--accent); }
+  .source summary { cursor: pointer; font-weight: 600; font-size: .95rem; }
+  .source .ctx { color: var(--muted); font-size: .8rem; margin: 2px 0 0; font-weight: 400; }
+  .source .num { color: var(--accent); margin-right: 6px; }
+  .source p { font-size: .88rem; margin: 8px 0 0; }
+  .source p.cited { background: var(--mark); border-radius: 3px; }
+  .source a.boe { font-size: .8rem; color: var(--muted); }
+  .error { color: #c0392b; }
+  .notice { border-left: 3px solid var(--accent); padding: 2px 0 2px 12px; }
+  .agent { margin-top: 16px; font-size: .82rem; color: var(--muted); }
+  .agent summary { cursor: pointer; }
+  .agent ol { margin: 6px 0 0; padding-left: 20px; }
+  .agent code { font-size: .78rem; }
+  footer a { color: var(--accent); }
+  footer { margin-top: 40px; color: var(--muted); font-size: .8rem; border-top: 1px solid var(--rule);
+           padding-top: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Pregunta al RGPD y a la LOPDGDD</h1>
+    <p>Cada frase de la respuesta cita el apartado del que sale. Pulsa un número para verlo.</p>
+  </header>
+
+  <form id="form">
+    <textarea id="q" maxlength="500" placeholder="Por ejemplo: ¿cuánto tiempo se pueden guardar las grabaciones de una cámara de seguridad?" required></textarea>
+    <button id="send" type="submit">Preguntar</button>
+  </form>
+  <div class="examples" id="examples"></div>
+
+  <div class="grid">
+    <section>
+      <h2>Respuesta</h2>
+      <div id="answer"><span class="meta">Escribe una pregunta o prueba uno de los ejemplos.</span></div>
+      <details class="agent" id="agent" hidden></details>
+      <div class="meta" id="meta"></div>
+    </section>
+    <section>
+      <h2>Artículos recuperados</h2>
+      <div id="sources"></div>
+    </section>
+  </div>
+
+  <footer>
+    Orientativo, no es asesoramiento jurídico. Textos oficiales del
+    <a href="https://www.boe.es/buscar/doc.php?id=DOUE-L-2016-80807">RGPD</a> y de la
+    <a href="https://www.boe.es/buscar/act.php?id=BOE-A-2018-16673">LOPDGDD (consolidada)</a>, publicados por el BOE.
+  </footer>
+</main>
+
+<script>
+const EXAMPLES = [
+  "Nos han hackeado la base de datos de clientes, ¿a quién hay que avisar?",
+  "¿Mi jefe puede leer los correos de mi cuenta del trabajo?",
+  "¿Con qué edad puede un menor dar su consentimiento en España?",
+  "¿Qué dice el artículo 9 del RGPD sobre los datos de salud?",
+];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+for (const ex of EXAMPLES) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = ex;
+  b.onclick = () => { $("q").value = ex; ask(); };
+  $("examples").append(b);
+}
+$("form").onsubmit = (e) => { e.preventDefault(); ask(); };
+
+async function ask() {
+  const question = $("q").value.trim();
+  if (question.length < 3) return;
+  $("send").disabled = true;
+  $("answer").innerHTML = '<span class="meta">Buscando y redactando…</span>';
+  $("sources").innerHTML = ""; $("meta").textContent = ""; $("agent").hidden = true;
+  try {
+    const res = await fetch("/api/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    render(data);
+  } catch (err) {
+    $("answer").innerHTML = `<span class="error">${esc(String(err.message || err))}</span>`;
+  } finally {
+    $("send").disabled = false;
+  }
+}
+
+function render(data) {
+  const order = [];  // artículos en el orden en que se citan por primera vez
+  const cited = {};  // id -> Set de índices de apartado citados
+  const parts = [];
+  if (data.answer.refused) {
+    $("answer").innerHTML = '<span class="error">El modelo no ha respondido a esta pregunta.</span>';
+  } else if (data.answer.insufficient) {
+    $("answer").innerHTML = `<div class="notice">${esc(data.answer.segments.map((s) => s.text).join(""))}</div>`;
+  } else {
+    for (const seg of data.answer.segments) {
+      let marks = "";
+      const marked = new Set();  // un número por artículo y frase, aunque cite varios apartados
+      for (const c of seg.citations) {
+        if (!order.includes(c.article_id)) order.push(c.article_id);
+        cited[c.article_id] ??= new Set();
+        for (let i = c.start_block; i < c.end_block; i++) cited[c.article_id].add(i);
+        if (marked.has(c.article_id)) continue;
+        marked.add(c.article_id);
+        const n = order.indexOf(c.article_id) + 1;
+        marks += `<sup><a data-id="${esc(c.article_id)}">${n}</a></sup>`;
+      }
+      parts.push(esc(seg.text) + marks);
+    }
+    $("answer").innerHTML = parts.join("");
+  }
+
+  const sources = [...data.sources].sort((a, b) => {
+    const ia = order.indexOf(a.id), ib = order.indexOf(b.id);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  $("sources").innerHTML = sources.map((s) => {
+    const n = order.indexOf(s.id) + 1;
+    const paras = s.paragraphs.map((p, i) =>
+      `<p class="${cited[s.id]?.has(i) ? "cited" : ""}">${esc(p)}</p>`).join("");
+    return `<details class="source" id="src-${esc(s.id)}" ${n ? "open" : ""}>
+      <summary>${n ? `<span class="num">${n}</span>` : ""}${esc(s.title)}
+        <div class="ctx">${esc(s.context)}${n ? "" : " · no citado"}</div></summary>
+      ${paras}<a class="boe" href="${esc(s.url)}" target="_blank" rel="noopener">Ver en el BOE</a>
+    </details>`;
+  }).join("");
+
+  document.querySelectorAll("sup a").forEach((a) => a.onclick = () => {
+    const el = $("src-" + a.dataset.id);
+    document.querySelectorAll(".source").forEach((s) => s.classList.remove("active"));
+    el.open = true; el.classList.add("active");
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+
+  if (data.agent) {
+    const found = data.agent.rule ? `encontró la regla en <code>${esc(data.agent.rule)}</code>` : "no encontró la regla";
+    const steps = data.agent.steps.map((st) => {
+      const args = Object.values(st.args).map((v) => esc(Array.isArray(v) ? v.join(", ") : String(v))).join(" · ");
+      return `<li><code>${esc(st.tool)}</code> ${args} → ${esc(st.result)}</li>`;
+    }).join("");
+    $("agent").innerHTML = `<summary>La búsqueda inicial no bastaba: el agente ${found} en ${data.agent.steps.length} pasos</summary><ol>${steps}</ol>`;
+    $("agent").hidden = false;
+  }
+
+  const t = data.timings_ms, u = data.usage, s = (ms) => `${(ms / 1000).toFixed(1)} s`;
+  const bad = data.answer.invalid_citations || [];
+  const parts2 = [`búsqueda ${s(t.search || 0)}`];
+  if (t.check) parts2.push(`comprobación ${s(t.check)}`);
+  if (t.agent) parts2.push(`agente ${s(t.agent)}`);
+  if (t.generation) parts2.push(`respuesta ${s(t.generation)}`);
+  $("meta").textContent = `${data.answer.model} · ${parts2.join(" · ")} · ${u.input_tokens} tokens de entrada, ${u.output_tokens} de salida`
+    + (bad.length ? ` · ${bad.length} cita${bad.length > 1 ? "s" : ""} descartada${bad.length > 1 ? "s" : ""} (no estaba${bad.length > 1 ? "n" : ""} en el contexto)` : "");
+}
+</script>
+</body>
+</html>

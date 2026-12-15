@@ -1,0 +1,32 @@
+{"pregunta": "¿Qué cuenta como dato personal?", "esperados": ["RGPD-art-4"]}
+{"pregunta": "¿Qué principios tiene que respetar cualquier empresa que trate datos?", "esperados": ["RGPD-art-5"]}
+{"pregunta": "¿En qué casos es legal tratar datos de alguien sin pedirle permiso?", "esperados": ["RGPD-art-6"]}
+{"pregunta": "Si un usuario acepta y luego cambia de idea, ¿puede echarse atrás?", "esperados": ["RGPD-art-7"]}
+{"pregunta": "¿Puede una app guardar datos de salud de sus usuarios?", "esperados": ["RGPD-art-9", "LOPDGDD-art-9"]}
+{"pregunta": "¿Qué tengo que contar a un cliente en el momento de recoger sus datos?", "esperados": ["RGPD-art-13", "LOPDGDD-art-11"]}
+{"pregunta": "¿Cuánto tiempo tiene una empresa para contestarme si le pido mis datos?", "esperados": ["RGPD-art-12"]}
+{"pregunta": "¿Puedo exigir que borren toda la información que tienen sobre mí?", "esperados": ["RGPD-art-17", "LOPDGDD-art-15"]}
+{"pregunta": "Quiero cambiarme de compañía y llevarme mis datos, ¿me los tienen que dar?", "esperados": ["RGPD-art-20", "LOPDGDD-art-17"]}
+{"pregunta": "¿Me pueden denegar un préstamo solo con lo que decida un algoritmo?", "esperados": ["RGPD-art-22", "LOPDGDD-art-18"]}
+{"pregunta": "¿Qué significa pensar en la privacidad desde que se empieza a diseñar un producto?", "esperados": ["RGPD-art-25"]}
+{"pregunta": "Subcontrato a un proveedor que va a manejar datos de mis clientes, ¿qué tiene que decir el contrato?", "esperados": ["RGPD-art-28", "LOPDGDD-art-33"]}
+{"pregunta": "¿Tengo que llevar un registro de qué datos trato y para qué?", "esperados": ["RGPD-art-30", "LOPDGDD-art-31"]}
+{"pregunta": "Nos han hackeado la base de datos de clientes, ¿a quién hay que avisar y en cuánto tiempo?", "esperados": ["RGPD-art-33"]}
+{"pregunta": "Tras una fuga de datos, ¿hay que avisar a las personas afectadas?", "esperados": ["RGPD-art-34"]}
+{"pregunta": "¿Cuándo hay que analizar los riesgos de un tratamiento antes de ponerlo en marcha?", "esperados": ["RGPD-art-35", "LOPDGDD-art-28"]}
+{"pregunta": "¿Qué empresas están obligadas a tener un DPO?", "esperados": ["RGPD-art-37", "LOPDGDD-art-34"]}
+{"pregunta": "¿Puedo guardar los datos de mis clientes en servidores de Estados Unidos?", "esperados": ["RGPD-art-44", "RGPD-art-45", "RGPD-art-46"]}
+{"pregunta": "¿Cuánto dinero puede costar una multa por incumplir la protección de datos?", "esperados": ["RGPD-art-83"]}
+{"pregunta": "Si una empresa filtra mis datos y me causa un perjuicio, ¿me tienen que compensar?", "esperados": ["RGPD-art-82"]}
+{"pregunta": "¿Con qué edad puede un chaval apuntarse a una red social sin permiso de sus padres en España?", "esperados": ["LOPDGDD-art-7", "RGPD-art-8"]}
+{"pregunta": "¿Mi jefe puede leer los correos de mi cuenta del trabajo?", "esperados": ["LOPDGDD-art-87"]}
+{"pregunta": "¿Es legal poner cámaras para vigilar a los empleados?", "esperados": ["LOPDGDD-art-89"]}
+{"pregunta": "¿Me pueden obligar a contestar mensajes del trabajo fuera de mi horario?", "esperados": ["LOPDGDD-art-88"]}
+{"pregunta": "Mi padre ha fallecido, ¿puedo pedir acceso a sus datos o que se borren?", "esperados": ["LOPDGDD-art-3"]}
+{"pregunta": "¿Puede la empresa saber por GPS dónde está la furgoneta que conduzco?", "esperados": ["LOPDGDD-art-90"]}
+{"pregunta": "¿Durante cuánto tiempo se pueden guardar las grabaciones de las cámaras de seguridad de un local?", "esperados": ["LOPDGDD-art-22"]}
+{"pregunta": "¿Cómo dejo de recibir publicidad de empresas con las que no tengo relación?", "esperados": ["LOPDGDD-art-23"]}
+{"pregunta": "Trabajo con un canal de denuncias internas, ¿qué pasa con los datos de quien denuncia?", "esperados": ["LOPDGDD-art-24"]}
+{"pregunta": "¿Cuántos años tiene la Agencia para sancionar una infracción muy grave?", "esperados": ["LOPDGDD-art-72"]}
+{"pregunta": "Google muestra una noticia antigua sobre mí al buscar mi nombre, ¿puedo pedir que la quite?", "esperados": ["LOPDGDD-art-93", "RGPD-art-17"]}
+{"pregunta": "Cuando se corrigen o se borran unos datos, ¿hay que conservarlos de alguna forma?", "esperados": ["LOPDGDD-art-32"]}
