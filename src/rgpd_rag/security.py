@@ -94,6 +94,7 @@ def page_csp(html: str) -> str:
             f"style-src {hashes('style')}",
             "connect-src 'self'",
             "img-src 'self'",
+            "font-src 'self'",
             "base-uri 'none'",
             "form-action 'self'",
             "frame-ancestors 'none'",

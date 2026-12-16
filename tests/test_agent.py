@@ -447,3 +447,46 @@ def test_a_single_id_as_a_string_is_one_id_not_characters():
     )
     research = Researcher(FakeLibrary(), llm).research("¿?", [])
     assert [a.id for a in research.articles] == ["RGPD-art-6"]
+
+
+def test_pipeline_events_when_the_first_answer_is_discarded():
+    gen = PipelineGen(
+        "REGLA: [RGPD-art-6.1]\nSUFICIENTE: sí",
+        [["RGPD-cons-40"], ["RGPD-art-6"]],
+        [("leer", {"ids": ["RGPD-art-6"]})],
+        [("terminar", {"regla": "RGPD-art-6.1", "articulos": ["RGPD-art-6"]})],
+    )
+    events: list[dict] = []
+    respond("¿licitud sin permiso?", FakeLibrary(), gen, on_event=events.append)
+    stages = [f"{e['stage']}:{e['state']}" for e in events if e["event"] == "stage"]
+    assert stages == [
+        "search:running",
+        "search:done",
+        "check:running",
+        "check:done",
+        "answer:running",
+        "answer:discarded",  # it cited only recitals
+        "agent:running",
+        "agent:done",
+        "answer:running",
+        "answer:done",
+    ]
+    assert [e["tool"] for e in events if e["event"] == "agent_step"] == ["leer", "terminar"]
+    # Steps are reported while the agent runs: between its "running" and its "done".
+    kinds = [e.get("stage", e["event"]) + ":" + e.get("state", "") for e in events]
+    first, last = kinds.index("agent:running"), kinds.index("agent:done")
+    assert {i for i, k in enumerate(kinds) if k == "agent_step:"} == set(range(first + 1, last))
+
+
+def test_pipeline_stops_when_the_listener_raises():
+    class Stop(Exception):
+        pass
+
+    def listener(event):
+        if event.get("stage") == "check":
+            raise Stop
+
+    gen = PipelineGen("SUFICIENTE: sí", [["RGPD-art-6"]])
+    with pytest.raises(Stop):
+        respond("¿?", FakeLibrary(), gen, on_event=listener)
+    assert gen.answered_with == []  # the model was not asked to answer

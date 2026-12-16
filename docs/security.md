@@ -20,6 +20,7 @@ The API was attacked locally (2026-12-16): HTTP, the web UI in Chrome, the agent
   - a CSP that allows only the page's own inline script and style, by hash, as a second layer after escaping (checked in Chrome: an injected `<script>`, `onerror` or `javascript:` link is blocked);
   - `nosniff`, `X-Frame-Options` and no `Server` header.
 - **Source links:** only `https://www.boe.es/` URLs become links.
+- **No third-party requests from the page:** the typeface (Public Sans, SIL Open Font License) is served by the app itself, and the CSP allows fonts only from it (`font-src 'self'`). Loading it from Google Fonts would send every visitor's IP address to Google, which a German court found contrary to the GDPR (LG München I, 2022).
 
 **Missing before a public deployment:**
 

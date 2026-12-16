@@ -184,10 +184,13 @@ def _sha256(text: str) -> str:
 def test_page_has_a_csp_that_allows_only_its_own_inline_code(client):
     r = client.get("/")
     csp = r.headers["content-security-policy"]
-    script = re.search(r"<script>(.*?)</script>", r.text, re.S).group(1)
-    style = re.search(r"<style>(.*?)</style>", r.text, re.S).group(1)
-    assert f"script-src {_sha256(script)};" in csp
-    assert f"style-src {_sha256(style)};" in csp
+    # Every inline script and style block of the page, and nothing else, by hash.
+    scripts = re.findall(r"<script>(.*?)</script>", r.text, re.S)
+    styles = re.findall(r"<style>(.*?)</style>", r.text, re.S)
+    assert len(scripts) == 2 and len(styles) == 1
+    assert f"script-src {' '.join(_sha256(s) for s in scripts)};" in csp
+    assert f"style-src {' '.join(_sha256(s) for s in styles)};" in csp
+    assert "<script src" not in r.text and "<link" not in r.text  # nothing loaded from outside
     assert "unsafe-inline" not in csp
     assert "default-src 'none'" in csp
     assert "frame-ancestors 'none'" in csp
