@@ -13,4 +13,8 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rgpd_reader') \gexec
 ALTER ROLE rgpd_reader PASSWORD :'password';
 GRANT USAGE ON SCHEMA public TO rgpd_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO rgpd_reader;
+-- Keep the reader out of the maintenance databases (it only needs this one). Superusers,
+-- which own and index the data, are unaffected.
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
 SQL

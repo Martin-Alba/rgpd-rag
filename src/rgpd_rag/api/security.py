@@ -1,6 +1,6 @@
 """HTTP hardening: body size limit, security headers and input cleaning.
 
-Found with a local attack run against the API (see docs/security.md):
+Found with a local attack run against the API:
 
 - Request bodies of any size were read and parsed (5 MB in the test), and validation errors
   echoed the whole input back.

@@ -7,7 +7,7 @@ starts, with the valid options, instead of on the first question.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, TypeVar, get_args
 
@@ -26,7 +26,7 @@ AGENT_MODES: tuple[AgentMode, ...] = get_args(AgentMode)
 
 @dataclass(frozen=True)
 class Settings:
-    database_url: str
+    database_url: str = field(repr=False)  # embeds the DB password
     embedding_model: str
     reranker_model: str  # empty = no reranker
     retrieval_mode: RetrievalMode
@@ -36,7 +36,7 @@ class Settings:
     llm_provider: LLMProvider
     llm_base_url: str
     llm_model: str
-    llm_api_key: str
+    llm_api_key: str = field(repr=False)  # the model API key
     llm_reasoning_effort: str  # empty = not sent
     # Check whether the articles are enough before answering (answering/coverage.py).
     context_check: bool

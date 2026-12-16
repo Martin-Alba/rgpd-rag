@@ -80,3 +80,12 @@ def test_invalid_limits_fail_at_startup(monkeypatch, name, value, message):
     monkeypatch.setenv(name, value)
     with pytest.raises(ConfigError, match=message):
         get_settings()
+
+
+def test_settings_repr_hides_the_secrets(monkeypatch):
+    # A stray log line, traceback or monitoring tool must not leak the key or the DB password.
+    monkeypatch.setenv("LLM_API_KEY", "sk-should-not-appear")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:pw-should-not-appear@h:5432/db")
+    text = repr(get_settings())
+    assert "sk-should-not-appear" not in text
+    assert "pw-should-not-appear" not in text

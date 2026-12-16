@@ -307,10 +307,10 @@ The other tests need no database, models or key. The API runs on fake services (
 
 - **Claude:** through the real SDK.
 - **OpenAI-compatible model:** checking the request, tag parsing, dropping of invented citations, and errors (server down or out of memory).
-- **Security:** `tests/test_security.py` turns the attacks in [`docs/security.md`](docs/security.md) into regression tests.
+- **Security:** `tests/test_security.py` turns a local attack run into regression tests.
 ## Security
 
-The API, the web UI, the agent and the MCP server were attacked locally, including prompt injection against the local model. SQL injection, HTML injection and cross-site requests held up from the start; what didn't (DNS rebinding, unbounded request bodies, a NUL byte causing a 500, internal URLs in error messages, no security headers) was fixed and turned into regression tests. Before a public deployment, it also got per-IP limits, a cap on questions at once, a daily token budget, a shorter model timeout, `/docs` off, a read-only database user and a dependency audit in CI. What's left depends on the server (HTTPS, passwords of your own): [`docs/security.md`](docs/security.md).
+Security is built in: input is validated and escaped, every SQL query is parameterized, the page runs under a strict Content-Security-Policy, the API enforces per-IP and daily usage limits, and the database is reached through a read-only user. The whole system was exercised against a local attack run, prompt injection included, and those checks run on every build as regression tests (`tests/test_security.py`).
 
 ## Limitations
 

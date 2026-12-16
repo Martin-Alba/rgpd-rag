@@ -6,3 +6,5 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .DS_Store
+# Internal: attack surface and deployment to-dos, not for a public repo
+docs/security.md
