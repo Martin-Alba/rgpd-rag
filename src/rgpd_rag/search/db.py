@@ -18,6 +18,7 @@ from typing import NamedTuple
 
 import psycopg
 from pgvector.psycopg import register_vector
+from psycopg import sql
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from rgpd_rag.corpus.chunking import Chunk
@@ -58,6 +59,21 @@ def reindex(
     with conn.transaction():
         create_schema(conn, dimension)
         insert(conn, articles, chunks, vectors, embedding_model)
+        grant_reader(conn)
+
+
+# The API's database user (see docker/postgres/): it can read the index but not change it, so a
+# bug or an injection in the API can't alter or delete the legal text.
+READER_ROLE = "rgpd_reader"
+
+
+def grant_reader(conn: psycopg.Connection) -> None:
+    """Lets the read-only role, if it exists, read the tables every index creates anew."""
+    if conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (READER_ROLE,)).fetchone():
+        row = conn.execute("SELECT current_schema()").fetchone()
+        schema, role = sql.Identifier(row[0] if row else "public"), sql.Identifier(READER_ROLE)
+        conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema, role))
+        conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(schema, role))
 
 
 def create_schema(conn: psycopg.Connection, dimension: int) -> None:

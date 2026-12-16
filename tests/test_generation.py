@@ -171,3 +171,25 @@ def test_claude_errors_keep_their_meaning(failure, error):
     with pytest.raises(GenerationError) as e:
         ClaudeGenerator("claude-opus-5-5", client).answer("¿Plazo?", [ART])
     assert type(e.value).__name__ == error
+
+
+def test_claude_reports_the_tokens_of_checks_and_agent_steps():
+    from types import SimpleNamespace
+
+    from rgpd_rag.llm.claude import ClaudeGenerator
+
+    def response(text):
+        return SimpleNamespace(
+            usage=SimpleNamespace(input_tokens=500, output_tokens=7),
+            content=[SimpleNamespace(type="text", text=text)],
+        )
+
+    client = SimpleNamespace(
+        messages=SimpleNamespace(create=lambda **kw: response("SUFICIENTE: sí"))
+    )
+    gen = ClaudeGenerator("claude-opus-5-5", client)
+    seen = []
+    gen.on_usage = lambda i, o: seen.append((i, o))
+    gen.check("¿Plazo?", [ART])
+    gen.agent_session("sistema", "pregunta", []).next()
+    assert seen == [(500, 7), (500, 7)]

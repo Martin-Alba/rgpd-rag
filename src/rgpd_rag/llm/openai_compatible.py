@@ -27,7 +27,7 @@ from rgpd_rag.errors import (
     ModelUnavailable,
     RateLimited,
 )
-from rgpd_rag.models import Answer, Article, Citation, Segment, ToolCall
+from rgpd_rag.models import Answer, Article, Citation, Segment, ToolCall, UsageMeter
 
 SYSTEM_PROMPT = """\
 Respondes preguntas sobre protección de datos en España a partir de los apartados del RGPD y \
@@ -87,7 +87,7 @@ class OpenAICompatibleGenerator:
         model: str,
         api_key: str = "",
         reasoning_effort: str = "",
-        timeout: float = 600,
+        timeout: float = 120,
         transport: httpx.BaseTransport | None = None,
     ):
         if not model:
@@ -99,6 +99,8 @@ class OpenAICompatibleGenerator:
         self.reasoning_effort = reasoning_effort
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.http = httpx.Client(headers=headers, timeout=timeout, transport=transport)
+        # Called with (input, output) tokens after every model response: the API's daily budget.
+        self.on_usage: UsageMeter | None = None
 
     def build_request(self, question: str, articles: list[Article]) -> dict:
         body = {
@@ -129,9 +131,15 @@ class OpenAICompatibleGenerator:
             error = _STATUS_ERRORS.get(res.status_code, GenerationError)
             raise error(_server_error(res, self.model))
         try:
-            return res.json()
+            data = res.json()
         except ValueError as e:
             raise GenerationError(_unexpected(res.text)) from e
+        usage = (data.get("usage") if isinstance(data, dict) else None) or {}
+        if self.on_usage:
+            self.on_usage(
+                usage.get("prompt_tokens", 0) or 0, usage.get("completion_tokens", 0) or 0
+            )
+        return data
 
     def answer(self, question: str, articles: list[Article]) -> Answer:
         data = self._post(self.build_request(question, articles))

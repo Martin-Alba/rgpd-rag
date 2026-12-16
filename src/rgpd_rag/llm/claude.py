@@ -24,7 +24,7 @@ from rgpd_rag.errors import (
     ModelUnavailable,
     RateLimited,
 )
-from rgpd_rag.models import Answer, Article, Citation, Segment, ToolCall
+from rgpd_rag.models import Answer, Article, Citation, Segment, ToolCall, UsageMeter
 
 SYSTEM_PROMPT = """\
 Respondes preguntas sobre protección de datos en España a partir de los artículos del \
@@ -138,13 +138,23 @@ def claude_errors() -> Iterator[None]:
 class ClaudeGenerator:
     """Generates with the Claude API."""
 
-    def __init__(self, model: str, client: anthropic.Anthropic | None = None):
+    def __init__(self, model: str, client: anthropic.Anthropic | None = None, timeout: float = 120):
         self.model = model
-        self.client = client or anthropic.Anthropic()
+        self.client = client or anthropic.Anthropic(timeout=timeout)
+        # Called with (input, output) tokens after every model response: the API's daily budget.
+        self.on_usage: UsageMeter | None = None
+
+    def count(self, response) -> None:
+        usage = getattr(response, "usage", None)
+        if self.on_usage and usage is not None:
+            self.on_usage(usage.input_tokens or 0, usage.output_tokens or 0)
 
     def answer(self, question: str, articles: list[Article]) -> Answer:
         with claude_errors():
-            return answer_question(self.client, self.model, question, articles)
+            answer = answer_question(self.client, self.model, question, articles)
+        if self.on_usage:
+            self.on_usage(answer.input_tokens, answer.output_tokens)
+        return answer
 
     def check(self, question: str, articles: list[Article]) -> str:
         """Asks whether the articles are enough (answering/coverage.py). Returns the raw text."""
@@ -162,6 +172,7 @@ class ClaudeGenerator:
                     }
                 ],
             )
+        self.count(response)
         return "".join(b.text for b in response.content if b.type == "text")
 
     def agent_session(self, system: str, user: str, tools: list[dict]) -> ClaudeAgentSession:
@@ -194,6 +205,7 @@ class ClaudeAgentSession:
             )
         self.input_tokens += response.usage.input_tokens
         self.output_tokens += response.usage.output_tokens
+        self.gen.count(response)
         self.messages.append({"role": "assistant", "content": response.content})
         text = "".join(b.text for b in response.content if b.type == "text")
         calls = [

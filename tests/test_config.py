@@ -40,3 +40,43 @@ def test_rerank_needs_a_reranker_model(monkeypatch):
         get_settings()
     monkeypatch.setenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
     assert get_settings().retrieval_mode == "rerank"
+
+
+def test_limits_and_timeout_have_safe_defaults(monkeypatch):
+    for name in (
+        "LLM_TIMEOUT",
+        "QUESTIONS_PER_MINUTE",
+        "QUESTIONS_PER_DAY",
+        "SEARCHES_PER_MINUTE",
+        "MAX_CONCURRENT_QUESTIONS",
+        "DAILY_TOKEN_BUDGET",
+        "API_DOCS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    s = get_settings()
+    assert (s.llm_timeout, s.questions_per_minute, s.questions_per_day) == (120, 5, 50)
+    assert (s.searches_per_minute, s.max_concurrent_questions) == (60, 4)
+    assert (s.daily_token_budget, s.api_docs) == (1_000_000, False)
+
+
+def test_limits_accept_zero_to_turn_them_off(monkeypatch):
+    monkeypatch.setenv("QUESTIONS_PER_DAY", "0")
+    monkeypatch.setenv("DAILY_TOKEN_BUDGET", "0")
+    monkeypatch.setenv("API_DOCS", "1")
+    s = get_settings()
+    assert (s.questions_per_day, s.daily_token_budget, s.api_docs) == (0, 0, True)
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        ("QUESTIONS_PER_MINUTE", "-1", "0 = sin límite"),
+        ("DAILY_TOKEN_BUDGET", "1e6", "0 = sin límite"),
+        ("MAX_CONCURRENT_QUESTIONS", "0", "entero positivo"),
+        ("LLM_TIMEOUT", "0", "entero positivo"),
+    ],
+)
+def test_invalid_limits_fail_at_startup(monkeypatch, name, value, message):
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ConfigError, match=message):
+        get_settings()

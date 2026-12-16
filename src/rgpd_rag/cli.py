@@ -215,6 +215,10 @@ def cmd_serve(args: argparse.Namespace) -> None:
         port=args.port,
         reload=args.reload,
         server_header=False,  # don't advertise the server software
+        # The app resolves the client address itself (api/app.py: client_ip), trusting
+        # X-Forwarded-For only from FORWARDED_ALLOW_IPS, so uvicorn must leave scope["client"]
+        # as the real peer instead of rewriting it from the header.
+        proxy_headers=False,
     )
 
 

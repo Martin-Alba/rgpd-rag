@@ -1,18 +1,25 @@
-# docker compose up -d db     the database only (local development with uv)
-# docker compose up -d        database + API and web UI at http://localhost:8000
+# docker compose up -d db            the database only (local development with uv)
+# docker compose run --rm indexer    indexes the corpus (once, and after changing the model)
+# docker compose up -d               database + API and web UI at http://localhost:8000
+#
+# The passwords are for a local setup. On a server, set POSTGRES_PASSWORD and READER_PASSWORD
+# in .env before the first start (PostgreSQL only reads them when it creates the database).
 services:
   db:
     # Pinned by digest (multi-arch).
     image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
     environment:
       POSTGRES_USER: rgpd
-      POSTGRES_PASSWORD: rgpd
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rgpd}
       POSTGRES_DB: rgpd
+      READER_PASSWORD: ${READER_PASSWORD:-rgpd_reader}
     ports:
       # Only reachable from this machine, not from the local network.
       - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Creates rgpd_reader, the read-only user the API connects as (on the first start).
+      - ./docker/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U rgpd"]
       interval: 2s
@@ -20,6 +27,7 @@ services:
 
   api:
     build: .
+    image: rgpd-rag-api
     depends_on:
       db:
         condition: service_healthy
@@ -29,13 +37,32 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql://rgpd:rgpd@db:5432/rgpd
+      # Read-only: the API can search the index but not change it.
+      DATABASE_URL: postgresql://rgpd_reader:${READER_PASSWORD:-rgpd_reader}@db:5432/rgpd
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - hf-cache:/home/app/.cache/huggingface  # the embedding model, downloaded once
     extra_hosts:
       - "host.docker.internal:host-gateway"  # already defined on Docker Desktop; needed on Linux
+
+  # Writes the index, so it's the only service with the owner's password. `docker compose up`
+  # doesn't start it: run it with `docker compose run --rm indexer`.
+  indexer:
+    build: .
+    image: rgpd-rag-api
+    profiles: ["tools"]
+    command: ["rgpd-rag", "index"]
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://rgpd:${POSTGRES_PASSWORD:-rgpd}@db:5432/rgpd
+    volumes:
+      - hf-cache:/home/app/.cache/huggingface
 
 volumes:
   pgdata:

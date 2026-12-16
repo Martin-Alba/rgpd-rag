@@ -205,3 +205,13 @@ def test_malformed_server_responses_are_generation_errors(response):
     session = gen.agent_session("system", "user", [])
     with pytest.raises(GenerationError):
         session.next()
+
+
+def test_every_response_reports_its_tokens_and_the_default_timeout_is_two_minutes():
+    seen = []
+    gen = _generator(lambda request: httpx.Response(200, json=_completion("SUFICIENTE: sí")))
+    gen.on_usage = lambda i, o: seen.append((i, o))
+    gen.check("¿Plazo?", [A33])
+    gen.answer("¿Plazo?", [A33])
+    assert seen == [(900, 40), (900, 40)]
+    assert gen.http.timeout.read == 120

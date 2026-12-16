@@ -152,8 +152,10 @@ def test_health_is_503_when_the_index_was_built_with_another_model():
     assert r.status_code == 503 and "other-model" in r.json()["error"]
 
 
-def test_openapi_documents_the_response_models(client):
-    spec = client.get("/openapi.json").json()
+def test_openapi_documents_the_response_models():
+    services = FakeServices()
+    services.settings = replace(services.settings, api_docs=True)
+    spec = _client(services).get("/openapi.json").json()
     ask = spec["paths"]["/api/ask"]["post"]["responses"]
     assert ask["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/AskResponse")
     assert {"429", "502", "503", "504"} <= set(ask)
@@ -239,7 +241,7 @@ def test_stream_reports_errors_without_internals():
     assert events[-1] == {
         "event": "error",
         "status": 504,
-        "detail": "El modelo ha tardado demasiado en responder. Inténtalo de nuevo.",
+        "detail": "El modelo ha tardado demasiado en responder. Inténtelo de nuevo.",
     }
     assert "10.0.0.1" not in json.dumps(events)
 
@@ -264,3 +266,85 @@ def test_page_assets_are_served_with_their_types():
     # Same names in every version: the browser must revalidate instead of keeping an old copy.
     assert css.headers["cache-control"] == js.headers["cache-control"] == "no-cache"
     assert 'url("fonts/PublicSans-wght.woff2")' in css.text  # relative to /static/
+
+
+# --------------------------------------------------------------------------- limits
+
+
+def _limited(**limits) -> tuple[FakeServices, TestClient]:
+    services = FakeServices(generator=Model(), retriever=FakeRetriever([ART33]))
+    services.settings = replace(services.settings, **limits)
+    return services, _client(services)
+
+
+def test_docs_are_off_unless_asked_for(client):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
+
+
+def test_questions_over_the_per_ip_rate_get_429_with_retry_after():
+    _, client = _limited(questions_per_minute=2)
+    for path in ("/api/ask", "/api/ask/stream"):  # both count towards the same limit
+        assert client.post(path, json={"question": "¿Plazo?"}).status_code == 200
+    r = client.post("/api/ask", json={"question": "¿Plazo?"})
+    assert r.status_code == 429
+    assert int(r.headers["retry-after"]) > 0
+    assert r.json() == {
+        "detail": "Ha hecho demasiadas preguntas en poco tiempo. Inténtelo de nuevo más tarde."
+    }
+    assert client.post("/api/ask/stream", json={"question": "¿Plazo?"}).status_code == 429
+
+
+def test_questions_get_503_when_every_slot_is_busy():
+    _, client = _limited(max_concurrent_questions=1)
+    gate = client.app.state.gate
+    gate.slots.acquire()  # another question is running
+    r = client.post("/api/ask/stream", json={"question": "¿Plazo?"})
+    assert (r.status_code, r.headers["retry-after"]) == (503, "10")
+    gate.slots.release()
+    assert client.post("/api/ask", json={"question": "¿Plazo?"}).status_code == 200
+
+
+def test_a_slot_is_freed_after_each_question_even_when_it_fails():
+    class Broken(Model):
+        def check(self, question, articles):
+            raise ModelTimeout("lento")
+
+    services = FakeServices(generator=Broken(), retriever=FakeRetriever([ART33]))
+    services.settings = replace(services.settings, max_concurrent_questions=1)
+    client = _client(services)
+    for path in ("/api/ask", "/api/ask/stream", "/api/ask"):
+        r = client.post(path, json={"question": "¿Plazo?"})
+        assert r.status_code in (200, 504)  # the stream reports the error inside a 200
+    assert client.app.state.gate.slots.acquire(blocking=False)
+
+
+def test_every_model_response_counts_towards_the_daily_budget():
+    class Metered(Model):
+        on_usage = None
+
+        def check(self, question, articles):
+            self.on_usage(60, 5)  # the API sets on_usage to the budget's counter
+            return super().check(question, articles)
+
+        def answer(self, question, articles):
+            self.on_usage(100, 10)
+            return super().answer(question, articles)
+
+    services = FakeServices(generator=Metered(), retriever=FakeRetriever([ART33]))
+    services.settings = replace(services.settings, daily_token_budget=150)
+    client = _client(services)
+    assert client.post("/api/ask", json={"question": "¿Plazo?"}).status_code == 200
+    assert client.app.state.gate.budget.used == 175
+    r = client.post("/api/ask", json={"question": "¿Plazo?"})
+    assert r.status_code == 503
+    assert r.json()["detail"].startswith("El servicio ha alcanzado su límite de uso de hoy")
+    assert int(r.headers["retry-after"]) > 0
+
+
+def test_searches_over_the_per_ip_rate_get_429():
+    _, client = _limited(searches_per_minute=2)
+    for _ in range(2):
+        assert client.get("/api/search", params={"q": "plazo"}).status_code == 200
+    r = client.get("/api/search", params={"q": "plazo"})
+    assert r.status_code == 429 and "retry-after" in r.headers

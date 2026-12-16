@@ -44,6 +44,19 @@ class Settings:
     agent_max_steps: int
     # Host header values the API accepts (DNS rebinding protection). See api/security.py.
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "[::1]")
+    # Seconds to wait for each model call.
+    llm_timeout: int = 120
+    # Limits of the public API (api/limits.py). 0 = no limit.
+    questions_per_minute: int = 5  # per IP
+    questions_per_day: int = 50  # per IP, over the last 24 hours
+    searches_per_minute: int = 60  # per IP
+    max_concurrent_questions: int = 4
+    daily_token_budget: int = 1_000_000  # input + output tokens per day (UTC), all users
+    # The OpenAPI docs (/docs, /redoc, /openapi.json). Off unless asked for.
+    api_docs: bool = False
+    # Reverse-proxy addresses whose X-Forwarded-For is trusted for the per-IP limits. Empty (the
+    # default) trusts none: the real connection peer is used, so the header can't be spoofed.
+    trusted_proxies: tuple[str, ...] = ()
 
 
 T = TypeVar("T", bound=str)
@@ -66,6 +79,23 @@ def _int(name: str, default: int) -> int:
     return int(value)
 
 
+def _limit(name: str, default: int) -> int:
+    """A non-negative integer; 0 turns the limit off."""
+    value = os.getenv(name, str(default)).strip()
+    if not value.isdigit():
+        raise ConfigError(
+            f"{name}={value!r} no es válido: tiene que ser un número entero (0 = sin límite)."
+        )
+    return int(value)
+
+
+def _flag(name: str, default: bool) -> bool:
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    return value not in ("0", "false", "no", "off")
+
+
 def get_settings() -> Settings:
     """Reads and validates the settings. Raises `ConfigError` if any value is invalid."""
     settings = Settings(
@@ -85,7 +115,7 @@ def get_settings() -> Settings:
         llm_model=os.getenv("LLM_MODEL", ""),
         llm_api_key=os.getenv("LLM_API_KEY", ""),
         llm_reasoning_effort=os.getenv("LLM_REASONING_EFFORT", ""),
-        context_check=os.getenv("CONTEXT_CHECK", "1").lower() not in ("0", "false", "no", "off"),
+        context_check=_flag("CONTEXT_CHECK", True),
         # fallback: the agent only searches when the check says the articles aren't enough.
         agent=_choice("AGENT", "fallback", AGENT_MODES),
         agent_max_steps=_int("AGENT_MAX_STEPS", 6),
@@ -93,6 +123,16 @@ def get_settings() -> Settings:
             h.strip()
             for h in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
             if h.strip()
+        ),
+        llm_timeout=_int("LLM_TIMEOUT", 120),
+        questions_per_minute=_limit("QUESTIONS_PER_MINUTE", 5),
+        questions_per_day=_limit("QUESTIONS_PER_DAY", 50),
+        searches_per_minute=_limit("SEARCHES_PER_MINUTE", 60),
+        max_concurrent_questions=_int("MAX_CONCURRENT_QUESTIONS", 4),
+        daily_token_budget=_limit("DAILY_TOKEN_BUDGET", 1_000_000),
+        api_docs=_flag("API_DOCS", False),
+        trusted_proxies=tuple(
+            h.strip() for h in os.getenv("FORWARDED_ALLOW_IPS", "").split(",") if h.strip()
         ),
     )
     if settings.retrieval_mode == "rerank" and not settings.reranker_model:
