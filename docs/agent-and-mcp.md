@@ -96,7 +96,7 @@ claude mcp add rgpd -- uv --directory /path/to/rgpd-rag run rgpd-rag mcp
 
 ## Results
 
-`gemma4:12b-mlx` on Ollama, Mac M4 Pro, 24 GB, 32 questions, 16/12/2026, with the current code (after the label review in the README, the early stop above and the bug fixes of the code review). All five runs use the same code and the same initial retrieval.
+`gemma4:12b-mlx` on Ollama, Mac M4 Pro, 24 GB, 32 questions, 2026-12-16, with the current code (after the label review in [evaluation.md](evaluation.md), the early stop above and the bug fixes of the code review). All five runs use the same code and the same initial retrieval.
 
 ### Normal context
 

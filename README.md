@@ -1,25 +1,48 @@
 # RGPD RAG
 
-Answers questions about data protection in Spain using the **GDPR** (RGPD in Spanish) and Spain's data protection law, the **LOPDGDD**. Every sentence of the answer cites the exact paragraph it comes from.
+[![CI](https://github.com/Martin-Alba/rgpd-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/Martin-Alba/rgpd-rag/actions/workflows/ci.yml)
+
+Answers questions about data protection in Spain from the official text of the **GDPR** (RGPD in Spanish) and Spain's data protection law, the **LOPDGDD**. Answers cite the exact paragraphs they rely on, and a citation can only point to text that was actually retrieved.
 
 When retrieval misses the article that governs the question, a tool-using search agent looks for it. The same search and read tools are also exposed through an MCP server. Built with Python, FastAPI, PostgreSQL + pgvector and local multilingual embeddings. Answers come from Claude, with the API's search-result citations, or from any OpenAI-compatible model (Ollama, LM Studio, Groq…), with citations validated in code.
 
-The app, the prompts and the answers are in Spanish because the corpus is Spanish and EU law in Spanish. Code and docs are in English.
+![The web UI: an answer with numbered citations and, on the right, the cited paragraphs of GDPR article 6 highlighted](docs/screenshot.jpg)
+
+*The web UI. Each number opens the cited paragraph, highlighted on the right. Here the first search missed GDPR art. 6 and the agent found it.*
+
+## At a glance
+
+- **Retrieval:** 84% Hit@5 on 32 questions asked in everyday words, with local `bge-m3` embeddings. Hybrid search and a reranker were measured too and made it worse, so they're off.
+- **Answers:** when retrieval finds the right article, the answer cites it (28 of 28). The agent recovers 3 of the 4 questions retrieval misses. No invented citations in the latest runs; any that appear are dropped by the code.
+- **Failure is measured, not hidden:** the evaluation also hides the right article on purpose, to check that the system warns instead of improvising. It warns in 24 of 32.
+- **Engineering:** 176 tests, including real PostgreSQL in CI; mypy; a typed API with OpenAPI; Docker; and a local security review turned into regression tests.
+- **Tested with:** a local 12B model (Gemma, via Ollama) for every figure here. The Claude path is covered by tests against a mocked API, not by real calls.
+
+Not legal advice. The app, the prompts and the answers are in Spanish, because the corpus is Spanish law and the Spanish text of EU law. Code and docs are in English.
+
+## Example
+
+Real output of `rgpd-rag ask` with Gemma, shortened:
 
 ```
-Pregunta: "Nos han hackeado la base de datos de clientes, ¿a quién hay que avisar?"
+$ rgpd-rag ask "Nos han hackeado la base de datos de clientes, ¿a quién hay que avisar?"
 
-Respuesta: Hay que notificarlo a la autoridad de control en un plazo de 72 horas
-desde que se tenga constancia [1]… y comunicarlo a los afectados cuando suponga
-un alto riesgo para sus derechos [2]…
+Si se ha producido una violación de la seguridad de los datos personales, el responsable
+del tratamiento debe notificar la situación a la autoridad de control competente[1]. Esta
+notificación debe realizarse sin dilación indebida y, si es posible, en un plazo máximo de
+72 horas tras haber tenido conocimiento de la violación[1][2]. […]
 
-[1] RGPD · Artículo 33. Notificación de una violación de la seguridad…  (apartado 1)
-[2] RGPD · Artículo 34. Comunicación de una violación de la seguridad…  (apartado 1)
+Por otro lado, si la violación probablemente entraña un alto riesgo para los derechos y
+libertades de las personas, el responsable debe comunicárselo también al interesado sin
+dilación indebida[3][4]. […]
+
+[1] RGPD · Artículo 33. Notificación de una violación de la seguridad de los datos personales a la autoridad de control.
+[2] RGPD · Considerando 85
+[3] RGPD · Artículo 34. Comunicación de una violación de la seguridad de los datos personales al interesado.
+[4] RGPD · Considerando 86
 ```
 
-*An illustrative example of the format: "We've been hacked, who do we have to notify?" → the supervisory authority within 72 hours [1], and the people affected when there is a high risk [2]. The real answer is generated on each request.*
-
-Not legal advice.
+*"We've been hacked, who do we have to notify?" → the supervisory authority, within 72 hours if possible (art. 33), and the people affected when the risk is high (art. 34).*
 
 ## How it works
 
@@ -87,16 +110,11 @@ per paragraph, and returns the answer in spans, each with the paragraphs that su
 
 ## Evaluation
 
-`eval/questions.jsonl` has 32 questions written the way someone without legal training would ask them («¿Mi jefe puede leer mis correos?», "Can my boss read my emails?"), not in the words of the article. Each one is labelled with the articles that answer it, checked against the text. A manual review on 16/12/2026 removed two labels that only refer to another article or regulate something else (LOPDGDD art. 18 for automated decisions, art. 28 for impact assessments); retrieval figures didn't change.
+32 questions written the way someone without legal training would ask them («¿Mi jefe puede leer mis correos?», "Can my boss read my emails?"), each labelled with the articles that answer it. Full method, results and the manual review of the answers: [`docs/evaluation.md`](docs/evaluation.md).
 
 ### Retrieval
 
-`rgpd-rag eval` measures whether the expected articles reach the context, without calling any language model:
-
-- **Hit@k:** % of questions with at least one expected article in the top k.
-- **MRR@10:** mean of 1/rank of the first expected article. Rewards it coming first, not just showing up.
-
-Current results (`eval/retrieval.md`):
+`rgpd-rag eval` measures whether the expected articles reach the context, without calling any language model (Hit@k: % of questions with an expected article in the top k; MRR@10: mean of 1/rank of the first one).
 
 | Method | Hit@1 | Hit@3 | Hit@5 | MRR@10 | Latency |
 |---|---|---|---|---|---|
@@ -105,9 +123,7 @@ Current results (`eval/retrieval.md`):
 | Hybrid (RRF) | 34% | 44% | 56% | 0.45 | 22 ms |
 | Hybrid + reranker (bge-reranker-v2-m3) | 44% | 69% | 78% | 0.60 | 1,528 ms |
 
-#### How it got here
-
-Each change was measured on the same question set (Hit@5 / MRR@10):
+**How it got here**, each change measured on the same questions (Hit@5 / MRR@10):
 
 | Step | Keyword | Dense | Hybrid |
 |---|---|---|---|
@@ -118,23 +134,13 @@ Each change was measured on the same question set (Hit@5 / MRR@10):
 | 5. Reranker over candidates from both retrievers | | | 78% / 0.60 |
 | 6. Reranker over dense candidates only | | 81% / 0.60 | |
 
-**Conclusions:**
-
-- **The embedding model matters most.** The underlying problem is vocabulary: people ask «nos han hackeado» ("we've been hacked") and the law says «violación de la seguridad de los datos personales» ("personal data breach"). A better model closes that gap more than any later trick.
-- **Keyword search made hybrid worse.** That's why the default is dense only (`RETRIEVAL_MODE=dense`). Fusing two rankings only pays off when both are about equally good.
-- **The reranker didn't improve anything on this set** and adds ~1.5 s per question on CPU. It stays as an option (`RERANKER_MODEL`, `RETRIEVAL_MODE=rerank`) and as a row in the table, but switched off.
-- **The set is small.** With 32 questions, one question is 3 points. The large differences in the table are reliable; those of 3–6 points are not.
-- **What still fails.** Almost all misses have the same cause: the answer is in a general article ("lawfulness of processing", art. 6) and more specific articles that share vocabulary with the question rank above it. This is what the agent tries to fix.
+The embedding model mattered most: people ask «nos han hackeado» ("we've been hacked") and the law says «violación de la seguridad de los datos personales» ("personal data breach"). Keyword search made hybrid worse, and the reranker didn't help on this set, so the default is dense only. With 32 questions, one question is 3 points: only the large differences are reliable.
 
 ### Answers
 
-`rgpd-rag eval-answers` runs the whole pipeline (retrieval, check, agent and answer) on the 32 questions and splits the failures by where they come from:
+`rgpd-rag eval-answers` runs the whole pipeline on the 32 questions and splits the outcomes by where a failure comes from: the expected article was retrieved (28) or wasn't (4). With `--without-expected`, the expected articles are hidden from retrieval and from the agent, so the right outcome for every question is to warn.
 
-- **The expected article was retrieved (28 questions):** the right outcome is to cite it. Saying "not enough" is a false alarm.
-- **It wasn't (4):** the right outcome is to recover it with the agent, or to warn. Answering without it can mislead.
-- **`--without-expected`:** deliberately hides the expected articles, from retrieval and from the agent's tools. This turns all 32 questions into cases where the right outcome is to warn.
-
-Results with `gemma4:12b-mlx` (Ollama, Mac M4 Pro, 24 GB), 16/12/2026, with the current code. All five runs use the same code and the same retrieval.
+Results with `gemma4:12b-mlx` (Ollama, Mac M4 Pro, 24 GB), 2026-12-16:
 
 | Normal context | No check | Check | Check + agent |
 |---|---|---|---|
@@ -153,30 +159,13 @@ Results with `gemma4:12b-mlx` (Ollama, Mac M4 Pro, 24 GB), 16/12/2026, with the 
 | Invented citations | 0 of 76 | 0 of 74 |
 | Time per answer, median | 13 s | 23 s |
 
-Full reports in `eval/`:
+What reading the answers by hand showed:
 
-| Configuration | Normal context | Expected articles hidden |
-|---|---|---|
-| No check | `answers-gemma4-12b-mlx-no-check.md` | — |
-| Check | `answers-gemma4-12b-mlx-agent-off.md` | `answers-gemma4-12b-mlx-agent-off-without-expected.md` |
-| Check + agent | `answers-gemma4-12b-mlx.md` | `answers-gemma4-12b-mlx-without-expected.md` |
-
-**Reading, after reviewing the answers by hand:**
-
-- **The agent fixes 3 of the 4 real retrieval misses.** Lawfulness reaches art. 6, health data art. 9 and transfers to the US art. 45, with no false alarms. The remaining one («¿hay que conservar los datos que se borran?», "do deleted data have to be kept?") never reaches the agent: the check accepts LOPDGDD art. 33, which regulates blocking for the processor, when the question is about the controller (art. 32).
-- **When the real rule is out of reach, the agent rarely settles for another one.** With the articles hidden it warns as often as the check alone (24 of 32). Its one answer, digital disconnection via the 13th final provision, is correct. In earlier runs it answered 2–4 of 32, and once it misled: health data answered with art. 6, without art. 9.
-- **The agent stops when it goes round in circles.** After two steps in a row that bring nothing new (a search with no new article in its top 3, or a read that adds no text), it gives up. Before this rule, with the articles hidden, it used all 6 steps in 19 of 24 investigations, mostly rephrasing the same search. In this run, of 25 investigations: 13 stop this way, 5 give up on their own, 6 still use all 6 steps, and 1 finds a rule. The agent's median time is 9 s (it was 12 s).
-- **The check doesn't catch confusion between neighbouring articles.** Examples with the articles hidden, where the check accepted:
-  - for how long the Agency can sanction a "very serious" infringement (art. 72: three years), art. 78, which is about when an already imposed sanction prescribes, and sometimes art. 73 ("serious" infringements);
-  - blocking for the processor (art. 33) instead of for the controller (art. 32);
-  - in earlier runs, art. 14 (data not obtained from the data subject) instead of 13.
-- **The check can also fail the other way.** In one earlier check-only run it said "not enough" for the CCTV-at-work question even though art. 89 was in the context. It didn't happen in this run: the model's verdict varies.
-- **With the agent off, a recital-only answer is a warning.** When the check passes but the answer cites only recitals, the agent takes over; with `AGENT=off` the answer is discarded and the user is warned (lawfulness, in both check-only runs).
-- **No invented citations doesn't mean a correct answer.** None of these runs produced one (one earlier run had one, `[LOPDGDD-art-89.12]` when art. 89 has 4 paragraphs, and the code dropped it). The misleading answers cite paragraphs that exist.
-- **Cost:** the check takes about 10 s (median), and the agent, when it runs, about 9–11 s more.
-- **With 32 questions and a model that varies between runs,** differences of 1–3 questions aren't conclusive. Across all the runs so far, the agent recovers the same 3 of 4 misses every time; the other counts move by up to 3 questions, and which answers mislead changes.
-- **The check prompt was tuned while looking at these same questions.** There is no separate set to validate it; the figures may be optimistic.
-- **It doesn't measure whether each sentence says the same as the cited paragraph.** That's why the reports include the full answers; these cases were found by reading them.
+- **The agent fixes 3 of the 4 retrieval misses** (lawfulness → art. 6, health data → art. 9, transfers to the US → art. 45), with no false alarms.
+- **The remaining failure is a confusion between neighbouring articles** that the check doesn't catch: blocking of deleted data for the processor (LOPDGDD art. 33) instead of for the controller (art. 32). The same kind of confusion shows up with the articles hidden.
+- **When the right article is out of reach, the agent rarely settles for another one,** and it stops early when its searches stop bringing anything new.
+- **No invented citations doesn't mean a correct answer:** the misleading answers cite paragraphs that exist. The evaluation doesn't measure whether each sentence says the same as the paragraph it cites; that's why the reports include every answer.
+- **The figures may be optimistic:** the check prompt was tuned on these same questions, and with a model that varies between runs, differences of 1–3 questions aren't conclusive.
 
 ## Getting started
 
@@ -257,44 +246,17 @@ The other tests need no database, models or key. The API runs on fake services (
 
 - **Claude:** through the real SDK.
 - **OpenAI-compatible model:** checking the request, tag parsing, dropping of invented citations, and errors (server down or out of memory).
-- **Security:** `tests/test_security.py` turns the attacks below into regression tests.
-
+- **Security:** `tests/test_security.py` turns the attacks in [`docs/security.md`](docs/security.md) into regression tests.
 ## Security
 
-The API was attacked locally (16/12/2026): HTTP, the web UI in Chrome, the agent and the MCP server, with prompt injection run against the local model.
-
-**Held up from the start:**
-
-- **SQL injection** through search, MCP and the agent: every query is parameterized.
-- **HTML injection into the page:** tried through 13 fields of the API response; every dynamic value is escaped.
-- **Cross-site requests:** there's no CORS, and a `text/plain` body from another site isn't parsed.
-- **Prompt injection:** the agent can be steered from the question. The damage is contained: its tools only read the official text, ids are validated, and the rule it names has to be in an article it read.
-- **Abuse of the model:** it didn't reveal its prompt, invent citations or follow a false premise, and it refused a harmful request.
-
-**Fixed after the attack** (`security.py`, `api.py`):
-
-- **Host header checked** (`ALLOWED_HOSTS`). Without this, a malicious page could reach the server on `localhost` through DNS rebinding and spend the API key.
-- **Request body limit of 16 KB.** Before, a 5 MB body was read in full. Validation errors no longer echo the input back.
-- **Control characters rejected.** A NUL byte reached PostgreSQL and caused a 500. Queries from the agent and MCP clients are cleaned as well.
-- **Generic generation errors.** Before, the response could include the model server's internal URL. The cause now goes to the server log only.
-- **Security headers:**
-  - a CSP that allows only the page's own inline script and style, by hash, as a second layer after escaping (checked in Chrome: an injected `<script>`, `onerror` or `javascript:` link is blocked);
-  - `nosniff`, `X-Frame-Options` and no `Server` header.
-- **Source links:** only `https://www.boe.es/` URLs become links.
-
-**Missing before a public deployment:**
-
-- rate limiting per IP;
-- a cap on simultaneous questions (each one holds a worker thread for 10–70 s, and there are 40);
-- a shorter model timeout (600 s now);
-- a daily spending limit;
-- `/docs` turned off;
-- a read-only database user.
+The API, the web UI, the agent and the MCP server were attacked locally, including prompt injection against the local model. SQL injection, HTML injection and cross-site requests held up from the start; what didn't (DNS rebinding, unbounded request bodies, a NUL byte causing a 500, internal URLs in error messages, no security headers) was fixed and turned into regression tests. What's still missing before a public deployment (rate limiting, a spending cap…) is listed too: [`docs/security.md`](docs/security.md).
 
 ## Limitations
 
 - **Not legal advice.** It only covers the GDPR and the LOPDGDD: no guidance from the AEPD (the Spanish data protection authority), no case law, no other laws.
 - **GDPR text:** it's the version published in the OJEU in 2016. The BOE doesn't apply the 2018 and 2021 corrigenda to it, which change the wording of some paragraphs in Spanish.
+- **A small evaluation:** 32 questions, written and labelled by the author, with no separate set to validate the prompts on.
+- **One model evaluated:** every figure comes from a local 12B model. Claude is supported and tested against a mocked API, but hasn't been evaluated with real calls.
 - **The answer is only partly evaluated.** `eval-answers` measures whether it cites and whether it cites the right thing, not whether each sentence says the same as the cited paragraph. The next step would be a judge that checks each claim against its citation.
 
 ## License
