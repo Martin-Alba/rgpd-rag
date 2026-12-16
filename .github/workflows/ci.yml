@@ -12,8 +12,6 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    env:
-      TEST_DATABASE_URL: postgresql://test:test@localhost:5432/test
     steps:
       # Actions pinned by commit: a tag can be moved, a commit can't.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,9 +31,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector
           sudo pg_createcluster 16 main --start  # apt doesn't auto-create the cluster here
-          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE USER test WITH PASSWORD 'test' SUPERUSER"
-          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE test OWNER test"
-          for _ in $(seq 1 30); do pg_isready -h localhost -U test && exit 0; sleep 1; done
+          # The runner already uses 5432, so the new cluster gets another port; read it and use it.
+          port=$(pg_lsclusters -h 16 main | awk '{print $3}')
+          sudo -u postgres psql -p "$port" -v ON_ERROR_STOP=1 -c "CREATE USER test WITH PASSWORD 'test' SUPERUSER"
+          sudo -u postgres psql -p "$port" -v ON_ERROR_STOP=1 -c "CREATE DATABASE test OWNER test"
+          echo "TEST_DATABASE_URL=postgresql://test:test@localhost:$port/test" >> "$GITHUB_ENV"
+          for _ in $(seq 1 30); do pg_isready -h localhost -p "$port" -U test && exit 0; sleep 1; done
           echo "PostgreSQL did not become ready"; exit 1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
