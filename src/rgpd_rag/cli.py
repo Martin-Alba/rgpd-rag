@@ -7,10 +7,11 @@ import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .config import ROOT, Settings, get_settings
-from .errors import RagError
+from .config import Settings, get_settings
+from .errors import ConfigError, RagError
 
 if TYPE_CHECKING:
     from .services import Services
@@ -43,8 +44,7 @@ def cmd_index(_: argparse.Namespace) -> None:
     vectors = embedder.embed_passages([c.text for c in chunks])
     print(f"Embeddings done in {time.perf_counter() - t:.0f} s. Writing to PostgreSQL…")
     with db.connect(settings.database_url) as conn:
-        db.create_schema(conn, embedder.dimension)
-        db.insert(conn, articles, chunks, vectors, settings.embedding_model)
+        db.reindex(conn, articles, chunks, vectors, settings.embedding_model)
     print(f"Indexed {len(articles)} articles and {len(chunks)} chunks.")
 
 
@@ -57,6 +57,19 @@ def _services(settings: Settings) -> Iterator[Services]:
         yield services
     finally:
         services.close()
+
+
+EVAL_DIR = Path("eval")
+
+
+def _eval_file(name: str, must_exist: bool = True) -> Path:
+    """Files of the evaluation, which lives in the repository (`eval/`), not in the package."""
+    if not EVAL_DIR.is_dir() or (must_exist and not (EVAL_DIR / name).exists()):
+        raise ConfigError(
+            f"No se encuentra {EVAL_DIR / name}: "
+            "ejecuta la evaluación desde la raíz del repositorio."
+        )
+    return EVAL_DIR / name
 
 
 def cmd_search(args: argparse.Namespace) -> None:
@@ -122,7 +135,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     from .evaluate import evaluate, load_questions, to_markdown
 
     settings = get_settings()
-    questions = load_questions(ROOT / "eval" / "questions.jsonl")
+    questions = load_questions(_eval_file("questions.jsonl"))
     with _services(settings) as services:
         results = evaluate(services.retriever, questions)
     report = to_markdown(
@@ -134,7 +147,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     )
     print(report)
     if args.save:
-        (ROOT / "eval" / "retrieval.md").write_text(report, encoding="utf-8")
+        _eval_file("retrieval.md", must_exist=False).write_text(report, encoding="utf-8")
         print("Saved to eval/retrieval.md")
 
 
@@ -144,7 +157,7 @@ def cmd_eval_answers(args: argparse.Namespace) -> None:
     from .providers import make_generator, model_name
 
     settings = get_settings()
-    questions = load_questions(ROOT / "eval" / "questions.jsonl")[: args.limit]
+    questions = load_questions(_eval_file("questions.jsonl"))[: args.limit]
     k = args.k or settings.top_k
     generator = make_generator(settings)  # fails early if the model isn't configured
     model = model_name(settings)
@@ -180,10 +193,10 @@ def cmd_eval_answers(args: argparse.Namespace) -> None:
         f"median {s['latency_median_s']:.1f} s"
     )
     if args.save:
-        path = ROOT / "eval" / report_name(model, check, without, agent)
+        path = _eval_file(report_name(model, check, without, agent), must_exist=False)
         report = to_markdown(results, model, settings.llm_provider, k, check, without, agent)
         path.write_text(report, encoding="utf-8")
-        print(f"Saved to {path.relative_to(ROOT)}")
+        print(f"Saved to {path}")
 
 
 def cmd_mcp(_: argparse.Namespace) -> None:

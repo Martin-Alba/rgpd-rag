@@ -184,9 +184,9 @@ Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/) and Docker. To gene
 
 ```bash
 cp .env.example .env              # add ANTHROPIC_API_KEY if you'll use Claude
-docker compose up -d              # PostgreSQL + pgvector on port 5433
+docker compose up -d db           # PostgreSQL + pgvector on port 5433
 uv sync
-uv run rgpd-rag index             # chunks data/corpus.jsonl, computes embeddings, loads the DB
+uv run rgpd-rag index             # chunks the corpus, computes embeddings, loads the DB
                                   # (downloads bge-m3 the first time, ~2.3 GB)
 
 uv run rgpd-rag search "¿Mi jefe puede leer mis correos?"     # retrieval only
@@ -196,7 +196,20 @@ uv run --env-file .env rgpd-rag serve                         # web UI at http:/
 uv run --env-file .env rgpd-rag eval-answers --limit 10 --save # answer eval
 ```
 
-`data/corpus.jsonl` is already generated. To rebuild it from the BOE: `uv run rgpd-rag download`.
+The corpus (`src/rgpd_rag/data/corpus.jsonl`) ships with the package. To rebuild it from the BOE: `uv run rgpd-rag download`. The evaluations read `eval/`, so run them from the repository root.
+
+### Everything in Docker
+
+Without installing Python: the database, the API and the web UI.
+
+```bash
+cp .env.example .env                        # the model: see below; for Ollama on this machine,
+                                            # LLM_BASE_URL=http://host.docker.internal:11434/v1
+docker compose run --rm api rgpd-rag index  # once: builds the image and indexes the corpus
+docker compose up -d                        # web UI at http://localhost:8000
+```
+
+The image runs as a non-root user and only contains the installed package. The embedding model (~2.3 GB) is downloaded once into the `hf-cache` volume. Re-indexing is atomic: if it fails half way, the previous index stays and the API keeps answering.
 
 ### With a local or free model
 
@@ -233,12 +246,14 @@ Errors: 429 (rate limited), 502 (the model failed), 503 (model or database unava
 ### Tests
 
 ```bash
-uv run pytest        # 173 tests, ~1 s
+uv run pytest        # ~1 s; no database, models or key needed
 uv run ruff check src tests && uv run ruff format --check src tests
-uv run mypy          # strict-ish type check of src/, also in CI
+uv run mypy
 ```
 
-The tests need no database, models or key. The API runs on fake services (`tests/conftest.py`), and `tests/test_api.py` pins the response shape the web UI reads. Generation is tested against mocked HTTP servers:
+`tests/test_db.py` runs the SQL against a real PostgreSQL with pgvector: indexing, dense and keyword search, references, and a failed re-index that must leave the previous index intact. It runs in CI (a pgvector service container) and locally when `TEST_DATABASE_URL` points to a disposable database; it works in a temporary schema it drops afterwards.
+
+The other tests need no database, models or key. The API runs on fake services (`tests/conftest.py`), and `tests/test_api.py` pins the response shape the web UI reads. Generation is tested against mocked HTTP servers:
 
 - **Claude:** through the real SDK.
 - **OpenAI-compatible model:** checking the request, tag parsing, dropping of invented citations, and errors (server down or out of memory).

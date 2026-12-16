@@ -1,6 +1,9 @@
+# docker compose up -d db     the database only (local development with uv)
+# docker compose up -d        database + API and web UI at http://localhost:8000
 services:
   db:
-    image: pgvector/pgvector:pg17
+    # Pinned by digest (multi-arch).
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
     environment:
       POSTGRES_USER: rgpd
       POSTGRES_PASSWORD: rgpd
@@ -15,5 +18,25 @@ services:
       interval: 2s
       retries: 20
 
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    # The model settings (LLM_PROVIDER, ANTHROPIC_API_KEY, LLM_MODEL…) come from .env.
+    # For Ollama running on this machine: LLM_BASE_URL=http://host.docker.internal:11434/v1
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://rgpd:rgpd@db:5432/rgpd
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - hf-cache:/home/app/.cache/huggingface  # the embedding model, downloaded once
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # already defined on Docker Desktop; needed on Linux
+
 volumes:
   pgdata:
+  hf-cache:

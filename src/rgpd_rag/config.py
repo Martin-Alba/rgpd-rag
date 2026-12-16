@@ -13,7 +13,8 @@ from typing import Literal, TypeVar, get_args
 
 from .errors import ConfigError
 
-ROOT = Path(__file__).resolve().parents[2]
+# The corpus ships inside the package, so `index` works from an installed wheel or image too.
+CORPUS = Path(__file__).resolve().parent / "data" / "corpus.jsonl"
 
 RetrievalMode = Literal["keyword", "dense", "hybrid", "rerank"]
 LLMProvider = Literal["anthropic", "openai-compatible"]
@@ -74,7 +75,7 @@ def get_settings() -> Settings:
         reranker_model=os.getenv("RERANKER_MODEL", ""),
         retrieval_mode=_choice("RETRIEVAL_MODE", "dense", RETRIEVAL_MODES),
         claude_model=os.getenv("CLAUDE_MODEL", "claude-opus-5-5"),
-        corpus_path=Path(os.getenv("CORPUS_PATH", ROOT / "data" / "corpus.jsonl")),
+        corpus_path=Path(os.getenv("CORPUS_PATH", CORPUS)),
         top_k=_int("TOP_K", 6),
         # anthropic: Claude, with the API's native citations.
         # openai-compatible: Ollama, LM Studio, Groq, OpenRouter… (see openai_compatible.py)

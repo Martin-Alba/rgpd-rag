@@ -39,6 +39,27 @@ def connect(database_url: str) -> Iterator[psycopg.Connection]:
         yield conn
 
 
+def reindex(
+    conn: psycopg.Connection,
+    articles: list[Article],
+    chunks: list[Chunk],
+    vectors: list[list[float]],
+    embedding_model: str,
+) -> None:
+    """Replaces the whole index in one transaction.
+
+    DDL is transactional in PostgreSQL: if anything fails half way, the previous index is
+    still there. Readers wait on the table locks for the few seconds it takes, then see the
+    new index; they never see an empty one.
+    """
+    if len(vectors) != len(chunks):
+        raise ValueError(f"{len(chunks)} chunks but {len(vectors)} vectors")
+    dimension = len(vectors[0]) if vectors else 0
+    with conn.transaction():
+        create_schema(conn, dimension)
+        insert(conn, articles, chunks, vectors, embedding_model)
+
+
 def create_schema(conn: psycopg.Connection, dimension: int) -> None:
     conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
     register_vector(conn)
