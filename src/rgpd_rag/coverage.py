@@ -1,19 +1,18 @@
-"""Comprobación previa: ¿bastan los artículos recuperados para responder?
+"""Pre-answer check: are the retrieved articles enough to answer?
 
-Cuando la búsqueda no trae el artículo que responde, el modelo tiende a contestar igualmente
-con lo que tiene (considerandos genéricos, un artículo de un caso parecido…). Cada frase queda
-bien citada, pero la respuesta en conjunto engaña. Ver el README, «Lo que la tabla no ve».
+When the search doesn't bring the article that answers, the model tends to answer anyway with
+what it has (generic recitals, an article about a similar case…). Each sentence is properly
+cited, but the answer as a whole is misleading. See the README, "Evaluation > Answers".
 
-Antes de responder se hace una llamada corta con los mismos artículos y la pregunta. El modelo
-tiene que señalar qué apartado contiene la regla que responde (sin esa línea, no basta), y el
-código lo comprueba: la
-etiqueta debe existir en el contexto y no puede ser un considerando (los considerandos explican
-la finalidad de la norma, no son la regla). Un «sí» a secas no basta: en las pruebas, el modelo
-contestaba «sí» con seis considerandos genéricos. Si no hay regla, no se genera respuesta y se
-dice qué falta.
+Before answering, a short call is made with the same articles and the question. The model has
+to name the paragraph that contains the rule that answers it (without that line, it's not
+enough), and the code checks it: the tag must exist in the context and can't be a recital
+(recitals explain the purpose of the law, they aren't the rule). A bare "yes" isn't enough: in
+testing, the model answered "yes" with six generic recitals. If there is no rule, no answer is
+generated and the user is told what is missing.
 
-Si el veredicto no se puede leer, se responde igualmente (falla abierto): un error de formato
-no debe bloquear una respuesta.
+If the verdict can't be read, the answer is generated anyway (fails open): a formatting error
+shouldn't block an answer.
 """
 
 from __future__ import annotations
@@ -52,12 +51,12 @@ class Coverage:
 
 
 def is_normative(label: str) -> bool:
-    """Los considerandos (`RGPD-cons-…`) explican la norma; no son la regla."""
+    """Recitals (`RGPD-cons-…`) explain the law; they aren't the rule."""
     return "-cons-" not in label
 
 
 def parse_coverage(text: str, valid_tags: set[str] | None = None) -> Coverage:
-    """Lee el veredicto. Con `valid_tags`, además exige una regla normativa del contexto."""
+    """Reads the verdict. With `valid_tags`, it also requires a normative rule from the context."""
     verdict = _VERDICT.search(text)
     if not verdict:
         return Coverage(sufficient=True, parsed=False, raw=text)
@@ -68,7 +67,7 @@ def parse_coverage(text: str, valid_tags: set[str] | None = None) -> Coverage:
     rule_line = _RULE.search(text)
     rule = _TAG.findall(rule_line.group(1)) if rule_line else []
     sufficient = verdict.group(1).lower() != "no"
-    # Sin línea REGLA no hay nada que verificar: no se acepta el «sí» a ciegas.
+    # Without a REGLA line there is nothing to verify: a blind "yes" is not accepted.
     if sufficient and valid_tags is not None:
         grounded = [t for t in rule if t in valid_tags and is_normative(t)]
         if not grounded:

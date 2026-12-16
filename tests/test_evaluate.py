@@ -19,7 +19,7 @@ class FakeRetriever:
 def test_evaluate_computes_hit_rate_and_mrr():
     questions = [Question("q1", ["a"]), Question("q2", ["b"]), Question("q3", ["c"])]
     r = evaluate(FakeRetriever(), questions)["dense"]
-    assert r["acierto"][1] == 1 / 3
-    assert r["acierto"][3] == 2 / 3
+    assert r["hit"][1] == 1 / 3
+    assert r["hit"][3] == 2 / 3
     assert r["mrr"] == (1 / 2 + 1) / 3
-    assert r["posiciones"] == [2, 1, None]
+    assert r["positions"] == [2, 1, None]

@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: rgpd
       POSTGRES_DB: rgpd
     ports:
-      # Solo accesible desde este equipo, no desde la red local.
+      # Only reachable from this machine, not from the local network.
       - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data

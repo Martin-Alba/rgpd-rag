@@ -1,8 +1,8 @@
-"""Embeddings con un modelo multilingüe local (sin clave ni coste por petición).
+"""Embeddings with a local multilingual model (no API key, no per-request cost).
 
-Por defecto, BAAI/bge-m3 (1024 dimensiones; ver EMBEDDING_MODEL en config.py). Si se usa un
-modelo de la familia E5, se añaden los prefijos "query: " y "passage: " con los que se entrenó:
-sin ellos rinde peor. bge-m3 no los necesita.
+Default: BAAI/bge-m3 (1024 dimensions; see EMBEDDING_MODEL in config.py). With an E5-family
+model, the "query: " and "passage: " prefixes it was trained with are added: it performs worse
+without them. bge-m3 doesn't need them.
 """
 
 from __future__ import annotations

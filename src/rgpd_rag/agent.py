@@ -1,9 +1,11 @@
-"""Agente de búsqueda: cuando la búsqueda automática no trae la regla, la busca él.
+"""Search agent: when the automatic search doesn't bring the rule, the agent looks for it.
 
-Ver docs/agente-y-mcp.md. El agente investiga pero no responde: termina eligiendo artículos y
-señalando el apartado que contiene la regla, y la respuesta la redacta el código de siempre.
-El bucle es propio (no el tool runner del SDK) para que funcione igual con Claude y con
-servidores compatibles con OpenAI; cada proveedor aporta una `AgentSession` mínima.
+See docs/agent-and-mcp.md. The agent researches but doesn't answer: it finishes by choosing
+articles and naming the paragraph that contains the rule, and the usual code writes the answer.
+The loop is our own (not the SDK's tool runner) so it works the same with Claude and with
+OpenAI-compatible servers; each provider supplies a minimal `AgentSession`.
+
+The prompts, tools and tool output stay in Spanish, like the corpus and the answers.
 """
 
 from __future__ import annotations
@@ -20,9 +22,9 @@ from .sources import Article
 
 MAX_READ_PER_CALL = 4
 MAX_CHOSEN = 6
-# Texto leído acumulado en la conversación (~7.000 tokens). Los servidores locales recortan en
-# silencio lo que pasa de su contexto (Ollama, 16.384 tokens con Gemma): sin este tope, el
-# modelo perdería el principio de la conversación sin que nadie se enterase.
+# Text read, accumulated over the conversation (~7,000 tokens). Local servers silently cut
+# whatever exceeds their context (Ollama: 16,384 tokens with Gemma): without this cap, the
+# model would lose the start of the conversation without anyone noticing.
 MAX_READ_CHARS = 24_000
 
 TOOLS: list[dict[str, Any]] = [
@@ -112,7 +114,7 @@ class ToolCall:
 
 
 class AgentSession(Protocol):
-    """Conversación con herramientas. Cada proveedor la implementa con su formato."""
+    """Conversation with tools. Each provider implements it in its own format."""
 
     input_tokens: int
     output_tokens: int
@@ -134,7 +136,7 @@ class AgentLLM(Protocol):
 class Step:
     tool: str
     args: dict[str, Any]
-    result: str  # resumen de una línea
+    result: str  # one-line summary
 
 
 @dataclass
@@ -154,11 +156,11 @@ class Research:
 
 @dataclass
 class _State:
-    """Lo que el agente lleva acumulado en una investigación."""
+    """What the agent has accumulated during one investigation."""
 
     read: dict[str, Article] = field(default_factory=dict)
     searched: set[str] = field(default_factory=set)
-    chars: int = 0  # texto leído, para no pasar de `max_read_chars`
+    chars: int = 0  # text read, to stay within `max_read_chars`
 
 
 def first_message(question: str, initial: list[Article], hint: str) -> str:
@@ -237,7 +239,7 @@ class Researcher:
             query = str(call.args.get("consulta", "")).strip()
             if not query:
                 return "Falta la consulta.", "consulta vacía"
-            # Los modelos pequeños a veces repiten la misma búsqueda en bucle.
+            # Small models sometimes repeat the same search in a loop.
             if query.lower() in searched:
                 return (
                     "Ya hiciste esta búsqueda. Prueba con otros términos, lee un artículo "
@@ -263,7 +265,7 @@ class Researcher:
             read.update({a.id: a for a in fits})
 
             parts = [format_read(fits, missing)] if fits or missing else []
-            if again:  # no repetir texto que ya está en la conversación
+            if again:  # don't repeat text that is already in the conversation
                 ids = ", ".join(a.id for a in again)
                 parts.append(f"Ya leídos antes (el texto está más arriba): {ids}.")
             if over:
@@ -288,7 +290,7 @@ class Researcher:
         rule = grounded_tags[0] if grounded else ""
 
         chosen = [read[i] for i in dict.fromkeys(chosen_ids) if i in read]
-        if grounded:  # los artículos de la regla van primero, aunque no los haya elegido
+        if grounded:  # the rule's articles go first, even if the agent didn't choose them
             rule_articles = [read[normalize_id(t)] for t in dict.fromkeys(grounded_tags)]
             rule_articles = list({a.id: a for a in rule_articles}.values())
             chosen = rule_articles + [a for a in chosen if a not in rule_articles]
@@ -307,5 +309,5 @@ _RULE_TAG = re.compile(r"(?:RGPD|LOPDGDD)-[A-Za-z0-9-]+\.\d+")
 
 
 def rule_tags(text: str) -> list[str]:
-    """Etiquetas de apartado en el texto de `regla`: «[RGPD-art-9.1], RGPD-art-9.2» → ambas."""
+    """Paragraph tags in the `regla` text: "[RGPD-art-9.1], RGPD-art-9.2" → both."""
     return list(dict.fromkeys(_RULE_TAG.findall(text)))

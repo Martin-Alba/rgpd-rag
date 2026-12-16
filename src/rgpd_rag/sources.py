@@ -1,10 +1,11 @@
-"""Descarga y troceo de los textos oficiales publicados por el BOE.
+"""Download and parsing of the official texts published by the BOE.
 
-- RGPD: Reglamento (UE) 2016/679, en la versión del DOUE que publica el BOE (DOUE-L-2016-80807).
-- LOPDGDD: Ley Orgánica 3/2018, texto consolidado (BOE-A-2018-16673), vía la API de datos abiertos.
+- RGPD (GDPR): Regulation (EU) 2016/679, in the OJEU version published by the BOE
+  (DOUE-L-2016-80807).
+- LOPDGDD: Organic Law 3/2018, consolidated text (BOE-A-2018-16673), via the open data API.
 
-Cada documento se convierte en una lista de `Article`: artículos, considerandos y disposiciones,
-con sus apartados separados. Los apartados son la unidad mínima que el modelo puede citar.
+Each document becomes a list of `Article`: articles, recitals and provisions, with their
+paragraphs split. Paragraphs are the smallest unit the model can cite.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ LOPDGDD_XML_URL = (
 RGPD_URL = f"https://www.boe.es/buscar/doc.php?id={RGPD_ID}"
 LOPDGDD_URL = f"https://www.boe.es/buscar/act.php?id={LOPDGDD_ID}"
 
-# Clases de párrafo que no son texto normativo (notas al pie, firmas, etc.).
+# Paragraph classes that aren't legal text (footnotes, signatures, etc.).
 _SKIP_CLASSES = {"cita_con_pleca", "nota_pie", "nota_pie_2", "firma_rey", "firma_ministro"}
 _FOOTNOTE_REF = re.compile(r"\s\(\d{1,2}\)(?=[\s,.;:)]|$)")
 _ARTICLE_HEADING = re.compile(r"^Artículo\s+(\d+)\s*(?:\.\s*(.*))?$")
@@ -36,14 +37,14 @@ _RECITAL_START = re.compile(r"^(\d{1,3})\.\s+(.*)$")
 
 @dataclass
 class Article:
-    """Una unidad citable: artículo, considerando o disposición."""
+    """A citable unit: article, recital or provision."""
 
-    id: str  # estable, p. ej. "RGPD-art-9", "RGPD-cons-47", "LOPDGDD-da-2"
+    id: str  # stable, e.g. "RGPD-art-9", "RGPD-cons-47", "LOPDGDD-da-2"
     law: str  # "RGPD" | "LOPDGDD"
     kind: str  # "articulo" | "considerando" | "disposicion"
     number: str  # "9", "47", "adicional primera"...
     heading: str  # "Artículo 9. Tratamiento de categorías especiales de datos personales."
-    context: str  # capítulo / título en el que está
+    context: str  # chapter / title it belongs to
     url: str
     paragraphs: list[str] = field(default_factory=list)
 
@@ -63,7 +64,7 @@ def clean(text: str) -> str:
 
 
 def _paragraphs(elements: Iterable[ET.Element]) -> Iterator[tuple[str, str]]:
-    """(clase, texto limpio) de cada <p> con contenido."""
+    """(class, cleaned text) of each non-empty <p>."""
     for el in elements:
         if el.tag != "p":
             continue
@@ -77,17 +78,17 @@ def _paragraphs(elements: Iterable[ET.Element]) -> Iterator[tuple[str, str]]:
 
 def parse_rgpd(xml: str) -> list[Article]:
     root = ET.fromstring(xml)
-    texto = root.find("texto")
-    if texto is None:
-        raise ValueError("XML del RGPD sin elemento <texto>")
+    body = root.find("texto")
+    if body is None:
+        raise ValueError("GDPR XML has no <texto> element")
 
     articles: list[Article] = []
     current: Article | None = None
     in_articles = False
     chapter_num = chapter_title = section = ""
-    pending: str | None = None  # 'chapter' cuando esperamos el título del capítulo
+    pending: str | None = None  # 'chapter' while waiting for the chapter title
 
-    for cls, text in _paragraphs(texto):
+    for cls, text in _paragraphs(body):
         if cls in _SKIP_CLASSES:
             continue
         if not in_articles:
@@ -126,7 +127,7 @@ def parse_rgpd(xml: str) -> list[Article]:
         if cls == "articulo":
             m = _ARTICLE_HEADING.match(text)
             if not m:
-                raise ValueError(f"Encabezado de artículo inesperado: {text!r}")
+                raise ValueError(f"Unexpected article heading: {text!r}")
             context = " · ".join(p for p in (f"{chapter_num}. {chapter_title}", section) if p)
             current = Article(
                 id=f"RGPD-art-{m.group(1)}",
@@ -162,40 +163,40 @@ def _slug(text: str) -> str:
 
 def parse_lopdgdd(xml: str) -> list[Article]:
     root = ET.fromstring(xml)
-    texto = root.find("./data/texto")
-    if texto is None:
-        raise ValueError("XML de la LOPDGDD sin elemento data/texto")
+    text_root = root.find("./data/texto")
+    if text_root is None:
+        raise ValueError("LOPDGDD XML has no data/texto element")
 
     articles: list[Article] = []
-    headings: dict[str, str] = {}  # "TÍTULO" / "CAPÍTULO" -> texto actual
+    headings: dict[str, str] = {}  # "TÍTULO" / "CAPÍTULO" -> current text
 
-    for bloque in texto.findall("bloque"):
-        versions = bloque.findall("version")
+    for block in text_root.findall("bloque"):
+        versions = block.findall("version")
         if not versions:
             continue
-        latest = versions[-1]  # texto consolidado: la última versión es la vigente
+        latest = versions[-1]  # consolidated text: the last version is the one in force
         paras = [(c, t) for c, t in _paragraphs(latest) if c not in _SKIP_CLASSES]
-        tipo, titulo, bid = bloque.get("tipo"), bloque.get("titulo", ""), bloque.get("id", "")
+        block_type, title, bid = block.get("tipo"), block.get("titulo", ""), block.get("id", "")
 
-        if tipo == "encabezado":
-            label = ". ".join(t.rstrip(".") for _, t in paras) or titulo
-            level = "TÍTULO" if titulo.upper().startswith("TÍTULO") else "CAPÍTULO"
+        if block_type == "encabezado":
+            label = ". ".join(t.rstrip(".") for _, t in paras) or title
+            level = "TÍTULO" if title.upper().startswith("TÍTULO") else "CAPÍTULO"
             headings[level] = label
             if level == "TÍTULO":
                 headings.pop("CAPÍTULO", None)
             continue
-        if tipo != "precepto" or not paras:
+        if block_type != "precepto" or not paras:
             continue
 
-        heading = paras[0][1] if paras[0][0] in {"articulo", "articulo_2"} else titulo
-        body = [t for c, t in paras[1:]] if heading != titulo else [t for _, t in paras]
-        m = re.match(r"^Artículo\s+(\d+(?:\s+(?:bis|ter|quater))?)", titulo)
+        heading = paras[0][1] if paras[0][0] in {"articulo", "articulo_2"} else title
+        body = [t for c, t in paras[1:]] if heading != title else [t for _, t in paras]
+        m = re.match(r"^Artículo\s+(\d+(?:\s+(?:bis|ter|quater))?)", title)
         if m:
             number = m.group(1)
             aid, kind = f"LOPDGDD-art-{_slug(number)}", "articulo"
         else:
             aid, kind = f"LOPDGDD-{_slug(bid)}", "disposicion"
-            number = titulo.removeprefix("Disposición ").strip()
+            number = title.removeprefix("Disposición ").strip()
         if kind == "disposicion":
             group = number.split()[0] if number else ""
             context = _DISPOSITION_GROUPS.get(group, "Disposiciones")
@@ -216,7 +217,7 @@ def parse_lopdgdd(xml: str) -> list[Article]:
     return [a for a in articles if a.paragraphs]
 
 
-# -------------------------------------------------------------------- E/S y CLI
+# -------------------------------------------------------------------- I/O and CLI
 
 
 def download(client: httpx.Client | None = None) -> tuple[str, str]:

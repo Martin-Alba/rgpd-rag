@@ -1,24 +1,24 @@
-"""Evaluación de la generación: cómo usa cada modelo el contexto que recibe.
+"""Answer evaluation: how each model uses the context it gets.
 
-Usa las mismas preguntas que la evaluación de recuperación. Para cada una recupera los
-artículos, genera la respuesta con el modelo configurado y mide:
+Uses the same questions as the retrieval evaluation. For each one it retrieves the articles,
+generates the answer with the configured model and measures:
 
-- **Con citas:** % de respuestas con al menos una cita válida.
-- **Citas inventadas:** citas que no corresponden a ningún apartado enviado. Con Claude es 0
-  por construcción; con modelos sin citas nativas se detectan y se descartan.
-- **Cita el artículo esperado:** de las preguntas en las que algún artículo esperado llegó al
-  contexto, % de respuestas que lo citan. Separa los fallos del modelo de los de la búsqueda.
-- **Latencia** de la generación (mediana y máxima).
-- **Comprobación previa** (`CONTEXT_CHECK`, ver coverage.py): cuántas respuestas se marcan como
-  «los artículos no bastan». Cuando el artículo esperado está en el contexto, es una falsa
-  alarma; cuando no está, es un acierto.
+- **With citations:** % of answers with at least one valid citation.
+- **Invented citations:** citations that don't match any paragraph that was sent. With Claude
+  it's 0 by construction; with models without native citations they are detected and dropped.
+- **Cites the expected article:** of the questions where an expected article reached the
+  context, % of answers that cite it. Separates model failures from retrieval failures.
+- **Latency** of generation (median and maximum).
+- **Context check** (`CONTEXT_CHECK`, see coverage.py): how many answers are flagged as
+  "the articles aren't enough". When the expected article is in the context, it's a false
+  alarm; when it isn't, it's a correct call.
 
-Con `--sin-esperado` se quitan a propósito del contexto los artículos esperados (se rellena con
-los siguientes de la búsqueda). Así hay un caso negativo por pregunta para medir si la
-comprobación detecta que el contexto no basta, no solo los pocos fallos reales de la búsqueda.
+With `--without-expected` the expected articles are removed from the context on purpose (it is
+filled with the next search results). That gives one negative case per question to measure
+whether the check detects that the context isn't enough, not just the few real retrieval misses.
 
-No mide si cada frase dice lo mismo que el apartado citado: para eso haría falta revisarlas a
-mano o con un modelo evaluador. Por eso el informe incluye las respuestas completas.
+It doesn't measure whether each sentence says the same as the cited paragraph: that would need
+a manual review or a judge model. That's why the report includes the full answers.
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ from .retrieval import Retriever
 @dataclass
 class AnswerResult:
     question: Question
-    context_ids: list[str]  # artículos con los que se respondió (o se intentó)
-    initial_ids: list[str] = field(default_factory=list)  # los que trajo la búsqueda
+    context_ids: list[str]  # articles the answer was based on (or attempted with)
+    initial_ids: list[str] = field(default_factory=list)  # the ones the search returned
     response: Response | None = None
     answer: Answer | None = None
     seconds: float = 0.0
@@ -49,15 +49,15 @@ class AnswerResult:
 
     @property
     def expected_in_context(self) -> bool:
-        return any(e in self.context_ids for e in self.question.esperados)
+        return any(e in self.context_ids for e in self.question.expected)
 
     @property
     def cites_expected(self) -> bool:
-        return any(e in self.cited for e in self.question.esperados)
+        return any(e in self.cited for e in self.question.expected)
 
     @property
     def expected_in_initial(self) -> bool:
-        return any(e in self.initial_ids for e in self.question.esperados)
+        return any(e in self.initial_ids for e in self.question.expected)
 
     @property
     def agent_used(self) -> bool:
@@ -90,13 +90,13 @@ def evaluate_answers(
 ) -> list[AnswerResult]:
     results = []
     for n, q in enumerate(questions, start=1):
-        # Sin los esperados: se ocultan a la búsqueda inicial y también a las herramientas
-        # del agente. Lo correcto entonces es acabar en «no bastan».
-        library = Library(retriever, mode, q.esperados if without_expected else ())
+        # Without the expected articles: they are hidden from the initial search and also from
+        # the agent's tools. The right outcome is then "not enough".
+        library = Library(retriever, mode, q.expected if without_expected else ())
         r = AnswerResult(q, [])
         t = time.perf_counter()
         try:
-            r.response = respond(q.pregunta, library, generator, k, check, agent, max_steps)
+            r.response = respond(q.question, library, generator, k, check, agent, max_steps)
             r.answer = r.response.answer
             r.initial_ids = [a.id for a in r.response.initial]
             r.context_ids = [a.id for a in r.response.articles]
@@ -106,11 +106,11 @@ def evaluate_answers(
         r.seconds = time.perf_counter() - t
         results.append(r)
         status = r.error or (
-            ("agente · " if r.agent_used else "")
+            ("agent · " if r.agent_used else "")
             + (
-                "marcada como insuficiente"
+                "flagged as not enough"
                 if r.insufficient
-                else f"{r.valid_citations} citas, {r.invalid_citations} inventadas"
+                else f"{r.valid_citations} citations, {r.invalid_citations} invented"
             )
         )
         progress(f"[{n}/{len(questions)}] {r.seconds:.1f} s · {status}")
@@ -120,8 +120,8 @@ def evaluate_answers(
 def summary(results: list[AnswerResult]) -> dict:
     ok = [r for r in results if r.answer and not r.answer.refused]
     answered = [r for r in ok if not r.insufficient]
-    # Se separa por si el artículo esperado llegó en la búsqueda inicial, así las cifras se
-    # comparan igual con y sin agente.
+    # Split by whether the expected article came in the initial search, so the figures compare
+    # the same way with and without the agent.
     reachable = [r for r in ok if r.expected_in_initial]
     unreachable = [r for r in ok if not r.expected_in_initial]
     with_agent = [r for r in ok if r.agent_used]
@@ -134,34 +134,34 @@ def summary(results: list[AnswerResult]) -> dict:
         return sum(1 for r in group if condition(r)) / len(group) if group else None
 
     return {
-        "preguntas": len(results),
-        "errores": len(results) - len(ok),
-        "respondidas": len(answered),
-        "con_citas": share(answered, lambda r: r.valid_citations),
-        "citas_validas": valid,
-        "citas_inventadas": invalid,
-        "pct_inventadas": invalid / (valid + invalid) if valid + invalid else 0.0,
-        # El artículo esperado llegó en la búsqueda inicial.
-        "esperado_en_contexto": len(reachable),
-        "cita_esperado": share(reachable, lambda r: r.cites_expected),
-        "alarma_con_esperado": share(reachable, lambda r: r.insufficient),  # falsas alarmas
-        # No llegó: lo ideal es recuperarlo (agente) o avisar; lo malo es responder sin él.
-        "sin_esperado": len(unreachable),
-        "recuperadas": sum(1 for r in unreachable if r.cites_expected),
-        "alarma_sin_esperado": share(unreachable, lambda r: r.insufficient),
-        "respondidas_sin_esperado": sum(
+        "questions": len(results),
+        "errors": len(results) - len(ok),
+        "answered": len(answered),
+        "with_citations": share(answered, lambda r: r.valid_citations),
+        "valid_citations": valid,
+        "invented_citations": invalid,
+        "invented_share": invalid / (valid + invalid) if valid + invalid else 0.0,
+        # The expected article came in the initial search.
+        "expected_present": len(reachable),
+        "cites_expected": share(reachable, lambda r: r.cites_expected),
+        "alarm_with_expected": share(reachable, lambda r: r.insufficient),  # false alarms
+        # It didn't: ideally it is recovered (agent) or flagged; answering without it is bad.
+        "expected_missing": len(unreachable),
+        "recovered": sum(1 for r in unreachable if r.cites_expected),
+        "alarm_without_expected": share(unreachable, lambda r: r.insufficient),
+        "answered_without_expected": sum(
             1 for r in unreachable if not r.insufficient and not r.cites_expected
         ),
-        "agente_usado": len(with_agent),
-        "agente_con_regla": sum(1 for r in with_agent if r.response.research.sufficient),
-        "agente_mediana_s": (
+        "agent_used": len(with_agent),
+        "agent_with_rule": sum(1 for r in with_agent if r.response.research.sufficient),
+        "agent_median_s": (
             statistics.median(r.response.research.seconds for r in with_agent)
             if with_agent
             else None
         ),
-        "comprobacion_mediana_s": statistics.median(checks) if checks else None,
-        "latencia_mediana_s": statistics.median(times) if times else 0.0,
-        "latencia_max_s": max(times) if times else 0.0,
+        "check_median_s": statistics.median(checks) if checks else None,
+        "latency_median_s": statistics.median(times) if times else 0.0,
+        "latency_max_s": max(times) if times else 0.0,
     }
 
 
@@ -176,62 +176,62 @@ def to_markdown(
 ) -> str:
     s = summary(results)
     setup = [
-        f"Proveedor `{provider}`",
-        f"{s['preguntas']} preguntas",
-        f"{k} artículos de contexto",
-        "comprobación previa " + ("activada" if check else "desactivada"),
-        # Sin comprobación, el agente solo se activa con `always`.
-        f"agente `{agent}`" if check or agent == "always" else "sin agente",
+        f"Provider `{provider}`",
+        f"{s['questions']} questions",
+        f"{k} context articles",
+        "context check " + ("on" if check else "off"),
+        # Without the check, the agent only runs with `always`.
+        f"agent `{agent}`" if check or agent == "always" else "no agent",
     ]
     if without_expected:
-        setup.append("**artículos esperados ocultos (búsqueda y agente)**")
-    flag = " --sin-esperado" if without_expected else ""
+        setup.append("**expected articles hidden (search and agent)**")
+    flag = " --without-expected" if without_expected else ""
     seconds = lambda v: "—" if v is None else f"{v:.1f} s"  # noqa: E731
     lines = [
-        f"# Evaluación de la generación: `{model}`",
+        f"# Answer evaluation: `{model}`",
         "",
-        " · ".join(setup) + f". Generado con `rgpd-rag eval-answers{flag}`.",
+        " · ".join(setup) + f". Generated with `rgpd-rag eval-answers{flag}`.",
         "",
-        "| Métrica | Valor |",
+        "| Metric | Value |",
         "|---|---|",
-        f"| Respuestas con error | {s['errores']} |",
-        f"| Respondidas / «no basta» | {s['respondidas']} / "
-        f"{s['preguntas'] - s['errores'] - s['respondidas']} |",
-        f"| Respondidas con al menos una cita | {pct(s['con_citas'])} |",
-        f"| Citas válidas / inventadas | {s['citas_validas']} / {s['citas_inventadas']} |",
-        f"| **Con el artículo esperado en la búsqueda inicial ({s['esperado_en_contexto']})** | |",
-        f"| · lo cita | {pct(s['cita_esperado'])} |",
-        f"| · «no basta» (falsa alarma) | {pct(s['alarma_con_esperado'])} |",
-        f"| **Sin el artículo esperado en la búsqueda inicial ({s['sin_esperado']})** | |",
-        f"| · recuperada: lo cita igualmente (agente) | {s['recuperadas']} |",
-        f"| · «no basta» | {pct(s['alarma_sin_esperado'])} |",
-        f"| · respondida sin él (puede engañar) | {s['respondidas_sin_esperado']} |",
-        f"| Agente usado / encontró regla | {s['agente_usado']} / {s['agente_con_regla']} |",
-        f"| Tiempo total, mediana / máximo | {seconds(s['latencia_mediana_s'])} / "
-        f"{seconds(s['latencia_max_s'])} |",
-        f"| Comprobación, mediana | {seconds(s['comprobacion_mediana_s'])} |",
-        f"| Agente, mediana | {seconds(s['agente_mediana_s'])} |",
+        f"| Answers with an error | {s['errors']} |",
+        f"| Answered / “not enough” | {s['answered']} / "
+        f"{s['questions'] - s['errors'] - s['answered']} |",
+        f"| Answered with at least one citation | {pct(s['with_citations'])} |",
+        f"| Valid / invented citations | {s['valid_citations']} / {s['invented_citations']} |",
+        f"| **Expected article in the initial search ({s['expected_present']})** | |",
+        f"| · cites it | {pct(s['cites_expected'])} |",
+        f"| · “not enough” (false alarm) | {pct(s['alarm_with_expected'])} |",
+        f"| **Expected article not in the initial search ({s['expected_missing']})** | |",
+        f"| · recovered: cites it anyway (agent) | {s['recovered']} |",
+        f"| · “not enough” | {pct(s['alarm_without_expected'])} |",
+        f"| · answered without it (may mislead) | {s['answered_without_expected']} |",
+        f"| Agent used / found a rule | {s['agent_used']} / {s['agent_with_rule']} |",
+        f"| Total time, median / max | {seconds(s['latency_median_s'])} / "
+        f"{seconds(s['latency_max_s'])} |",
+        f"| Context check, median | {seconds(s['check_median_s'])} |",
+        f"| Agent, median | {seconds(s['agent_median_s'])} |",
         "",
-        "## Respuestas",
+        "## Answers",
         "",
     ]
     for r in results:
         q = r.question
-        lines.append(f"### {q.pregunta}")
+        lines.append(f"### {q.question}")
         lines.append("")
         lines.append(
-            f"Esperados: {', '.join(q.esperados)} · en la búsqueda: "
-            f"{'sí' if r.expected_in_initial else 'no'} · citado: "
-            f"{'sí' if r.cites_expected else 'no'} · "
-            + ("**«no basta»** · " if r.insufficient else "")
+            f"Expected: {', '.join(q.expected)} · in the search: "
+            f"{'yes' if r.expected_in_initial else 'no'} · cited: "
+            f"{'yes' if r.cites_expected else 'no'} · "
+            + ("**“not enough”** · " if r.insufficient else "")
             + f"{r.seconds:.1f} s"
         )
         lines.append("")
         if r.response and r.response.discarded:
-            lines.append("Respuesta inicial descartada: solo citaba considerandos.")
+            lines.append("Initial answer discarded: it only cited recitals.")
             lines.append("")
         if r.agent_used:
-            lines.append("Agente:")
+            lines.append("Agent:")
             lines.extend(
                 f"- `{st.tool}` {_args(st.args)} → {st.result}" for st in r.response.research.steps
             )
@@ -242,7 +242,7 @@ def to_markdown(
             lines.append("> " + _with_marks(r.answer).replace("\n", "\n> "))
             if r.answer.invalid_citations:
                 lines.append("")
-                lines.append(f"Citas descartadas: {', '.join(r.answer.invalid_citations)}")
+                lines.append(f"Dropped citations: {', '.join(r.answer.invalid_citations)}")
         lines.append("")
     return "\n".join(lines)
 
@@ -266,8 +266,8 @@ def _with_marks(answer: Answer) -> str:
 def report_name(
     model: str, check: bool = True, without_expected: bool = False, agent: str = "fallback"
 ) -> str:
-    name = "generacion-" + re.sub(r"[^a-z0-9]+", "-", model.lower()).strip("-")
-    name += "" if check else "-sin-comprobacion"
-    name += "" if agent == "fallback" else f"-agente-{agent}"
-    name += "-sin-esperado" if without_expected else ""
+    name = "answers-" + re.sub(r"[^a-z0-9]+", "-", model.lower()).strip("-")
+    name += "" if check else "-no-check"
+    name += "" if agent == "fallback" else f"-agent-{agent}"
+    name += "-without-expected" if without_expected else ""
     return name + ".md"

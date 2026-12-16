@@ -1,0 +1,32 @@
+{"question": "¿Qué cuenta como dato personal?", "expected": ["RGPD-art-4"]}
+{"question": "¿Qué principios tiene que respetar cualquier empresa que trate datos?", "expected": ["RGPD-art-5"]}
+{"question": "¿En qué casos es legal tratar datos de alguien sin pedirle permiso?", "expected": ["RGPD-art-6"]}
+{"question": "Si un usuario acepta y luego cambia de idea, ¿puede echarse atrás?", "expected": ["RGPD-art-7"]}
+{"question": "¿Puede una app guardar datos de salud de sus usuarios?", "expected": ["RGPD-art-9", "LOPDGDD-art-9"]}
+{"question": "¿Qué tengo que contar a un cliente en el momento de recoger sus datos?", "expected": ["RGPD-art-13", "LOPDGDD-art-11"]}
+{"question": "¿Cuánto tiempo tiene una empresa para contestarme si le pido mis datos?", "expected": ["RGPD-art-12"]}
+{"question": "¿Puedo exigir que borren toda la información que tienen sobre mí?", "expected": ["RGPD-art-17", "LOPDGDD-art-15"]}
+{"question": "Quiero cambiarme de compañía y llevarme mis datos, ¿me los tienen que dar?", "expected": ["RGPD-art-20", "LOPDGDD-art-17"]}
+{"question": "¿Me pueden denegar un préstamo solo con lo que decida un algoritmo?", "expected": ["RGPD-art-22", "LOPDGDD-art-18"]}
+{"question": "¿Qué significa pensar en la privacidad desde que se empieza a diseñar un producto?", "expected": ["RGPD-art-25"]}
+{"question": "Subcontrato a un proveedor que va a manejar datos de mis clientes, ¿qué tiene que decir el contrato?", "expected": ["RGPD-art-28", "LOPDGDD-art-33"]}
+{"question": "¿Tengo que llevar un registro de qué datos trato y para qué?", "expected": ["RGPD-art-30", "LOPDGDD-art-31"]}
+{"question": "Nos han hackeado la base de datos de clientes, ¿a quién hay que avisar y en cuánto tiempo?", "expected": ["RGPD-art-33"]}
+{"question": "Tras una fuga de datos, ¿hay que avisar a las personas afectadas?", "expected": ["RGPD-art-34"]}
+{"question": "¿Cuándo hay que analizar los riesgos de un tratamiento antes de ponerlo en marcha?", "expected": ["RGPD-art-35", "LOPDGDD-art-28"]}
+{"question": "¿Qué empresas están obligadas a tener un DPO?", "expected": ["RGPD-art-37", "LOPDGDD-art-34"]}
+{"question": "¿Puedo guardar los datos de mis clientes en servidores de Estados Unidos?", "expected": ["RGPD-art-44", "RGPD-art-45", "RGPD-art-46"]}
+{"question": "¿Cuánto dinero puede costar una multa por incumplir la protección de datos?", "expected": ["RGPD-art-83"]}
+{"question": "Si una empresa filtra mis datos y me causa un perjuicio, ¿me tienen que compensar?", "expected": ["RGPD-art-82"]}
+{"question": "¿Con qué edad puede un chaval apuntarse a una red social sin permiso de sus padres en España?", "expected": ["LOPDGDD-art-7", "RGPD-art-8"]}
+{"question": "¿Mi jefe puede leer los correos de mi cuenta del trabajo?", "expected": ["LOPDGDD-art-87"]}
+{"question": "¿Es legal poner cámaras para vigilar a los empleados?", "expected": ["LOPDGDD-art-89"]}
+{"question": "¿Me pueden obligar a contestar mensajes del trabajo fuera de mi horario?", "expected": ["LOPDGDD-art-88"]}
+{"question": "Mi padre ha fallecido, ¿puedo pedir acceso a sus datos o que se borren?", "expected": ["LOPDGDD-art-3"]}
+{"question": "¿Puede la empresa saber por GPS dónde está la furgoneta que conduzco?", "expected": ["LOPDGDD-art-90"]}
+{"question": "¿Durante cuánto tiempo se pueden guardar las grabaciones de las cámaras de seguridad de un local?", "expected": ["LOPDGDD-art-22"]}
+{"question": "¿Cómo dejo de recibir publicidad de empresas con las que no tengo relación?", "expected": ["LOPDGDD-art-23"]}
+{"question": "Trabajo con un canal de denuncias internas, ¿qué pasa con los datos de quien denuncia?", "expected": ["LOPDGDD-art-24"]}
+{"question": "¿Cuántos años tiene la Agencia para sancionar una infracción muy grave?", "expected": ["LOPDGDD-art-72"]}
+{"question": "Google muestra una noticia antigua sobre mí al buscar mi nombre, ¿puedo pedir que la quite?", "expected": ["LOPDGDD-art-93", "RGPD-art-17"]}
+{"question": "Cuando se corrigen o se borran unos datos, ¿hay que conservarlos de alguna forma?", "expected": ["LOPDGDD-art-32"]}

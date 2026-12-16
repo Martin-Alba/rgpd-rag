@@ -55,7 +55,7 @@ class FakeGenerator:
     model = "fake"
 
     def check(self, question, articles):
-        # «Basta» solo si el artículo 33 está en el contexto o es la pregunta del error.
+        # "Enough" only if article 33 is in the context or it is the error question.
         ok = any(a.id == "RGPD-art-33" for a in articles) or "error" in question
         rule = "REGLA: [RGPD-art-33.1]\n" if ok else "REGLA: ninguna\n"
         return rule + "SUFICIENTE: " + ("sí" if ok else "no") + "\nFALTA: la regla concreta"
@@ -70,8 +70,8 @@ class FakeGenerator:
 
 def test_answer_eval_separates_retrieval_misses_from_model_misses():
     questions = [
-        Question("nos han hackeado", ["RGPD-art-33"]),  # en contexto y citado
-        Question("¿mi jefe?", ["RGPD-art-88"]),  # no llega al contexto: no cuenta
+        Question("nos han hackeado", ["RGPD-art-33"]),  # in context and cited
+        Question("¿mi jefe?", ["RGPD-art-88"]),  # never reaches the context: not counted
         Question("provoca un error", ["RGPD-art-5"]),
     ]
     results = evaluate_answers(
@@ -84,14 +84,14 @@ def test_answer_eval_separates_retrieval_misses_from_model_misses():
         progress=lambda *_: None,
     )
     s = summary(results)
-    assert s["errores"] == 1
-    assert s["esperado_en_contexto"] == 1 and s["cita_esperado"] == 1.0
-    assert (s["citas_validas"], s["citas_inventadas"]) == (2, 2)
+    assert s["errors"] == 1
+    assert s["expected_present"] == 1 and s["cites_expected"] == 1.0
+    assert (s["valid_citations"], s["invented_citations"]) == (2, 2)
     report = to_markdown(results, "fake", "openai-compatible", 6)
     assert "Respuesta[RGPD-art-33 §1]" in report
     assert "> Error: sin memoria" in report
-    assert summary(results[1:2])["cita_esperado"] is None  # nada que medir, no 0 %
-    assert report_name("qwen3.8:27b-mlx") == "generacion-qwen3-8-27b-mlx.md"
+    assert summary(results[1:2])["cites_expected"] is None  # nothing to measure, not 0 %
+    assert report_name("qwen3.8:27b-mlx") == "answers-qwen3-8-27b-mlx.md"
 
 
 def test_check_metrics_and_removing_expected_articles():
@@ -103,21 +103,21 @@ def test_check_metrics_and_removing_expected_articles():
 
     normal = evaluate_answers(FakeRetriever(), FakeGenerator(), questions, k=6, **quiet)
     s = summary(normal)
-    assert s["alarma_con_esperado"] == 0.0  # el 33 estaba: no hay falsa alarma
-    assert s["alarma_sin_esperado"] == 1.0  # el 88 no estaba: detectado
+    assert s["alarm_with_expected"] == 0.0  # 33 was there: no false alarm
+    assert s["alarm_without_expected"] == 1.0  # 88 wasn't there: detected
     assert normal[1].answer.missing == "la regla concreta"
-    assert s["respondidas"] == 1
+    assert s["answered"] == 1
 
     removed = evaluate_answers(
         FakeRetriever(), FakeGenerator(), questions, k=6, without_expected=True, **quiet
     )
     assert "RGPD-art-33" not in removed[0].context_ids
     assert all(r.insufficient for r in removed)
-    assert summary(removed)["alarma_sin_esperado"] == 1.0
+    assert summary(removed)["alarm_without_expected"] == 1.0
 
     report = to_markdown(removed, "fake", "openai-compatible", 6, True, True)
-    assert "ocultos" in report and "--sin-esperado" in report
-    assert report_name("m", check=True, without_expected=True) == "generacion-m-sin-esperado.md"
-    assert report_name("m", check=False) == "generacion-m-sin-comprobacion.md"
-    assert "sin agente" in to_markdown(removed, "fake", "x", 6, check=False)
-    assert "agente `fallback`" in report
+    assert "hidden" in report and "--without-expected" in report
+    assert report_name("m", check=True, without_expected=True) == "answers-m-without-expected.md"
+    assert report_name("m", check=False) == "answers-m-no-check.md"
+    assert "no agent" in to_markdown(removed, "fake", "x", 6, check=False)
+    assert "agent `fallback`" in report

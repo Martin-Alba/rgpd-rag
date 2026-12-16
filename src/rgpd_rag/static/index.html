@@ -128,8 +128,8 @@ async function ask() {
 }
 
 function render(data) {
-  const order = [];  // artículos en el orden en que se citan por primera vez
-  const cited = {};  // id -> Set de índices de apartado citados
+  const order = [];  // articles in the order they are first cited
+  const cited = {};  // id -> Set of cited paragraph indexes
   const parts = [];
   if (data.answer.refused) {
     $("answer").innerHTML = '<span class="error">El modelo no ha respondido a esta pregunta.</span>';
@@ -138,7 +138,7 @@ function render(data) {
   } else {
     for (const seg of data.answer.segments) {
       let marks = "";
-      const marked = new Set();  // un número por artículo y frase, aunque cite varios apartados
+      const marked = new Set();  // one number per article and sentence, even if it cites several paragraphs
       for (const c of seg.citations) {
         if (!order.includes(c.article_id)) order.push(c.article_id);
         cited[c.article_id] ??= new Set();

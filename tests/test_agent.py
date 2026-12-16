@@ -48,7 +48,7 @@ class FakeLibrary(Library):
 
 
 class Scripted:
-    """Sesión de agente con respuestas fijadas de antemano."""
+    """Agent session with responses fixed in advance."""
 
     def __init__(self, turns):
         self.turns = list(turns)
@@ -119,7 +119,7 @@ def test_agent_searches_reads_and_finishes_with_a_grounded_rule():
         "¿Sin permiso?", [CORPUS["RGPD-cons-40"]], "la regla"
     )
     assert research.sufficient and research.rule == "RGPD-art-6.1"
-    assert [a.id for a in research.articles] == ["RGPD-art-6", "LOPDGDD-art-8"]  # la regla, primero
+    assert [a.id for a in research.articles] == ["RGPD-art-6", "LOPDGDD-art-8"]  # the rule first
     assert [s.tool for s in research.steps] == ["buscar", "leer", "terminar"]
     assert "Falta: la regla" in llm.first_message
     assert "[Pasos restantes: 5]" in llm.session.results[0][0][1]
@@ -127,7 +127,7 @@ def test_agent_searches_reads_and_finishes_with_a_grounded_rule():
 
 @pytest.mark.parametrize(
     "rule",
-    ["RGPD-cons-40.1", "RGPD-art-9.1", ""],  # considerando · artículo no leído · vacía
+    ["RGPD-cons-40.1", "RGPD-art-9.1", ""],  # recital · article not read · empty
 )
 def test_agent_result_without_a_valid_rule_is_insufficient(rule):
     llm = LLM(
@@ -180,7 +180,7 @@ def test_library_read_goes_to_the_database(monkeypatch):
     assert [a.id for a in found] == ["RGPD-art-6"] and missing == ["RGPD-art-9"]
 
 
-# --- recorrido completo ---
+# --- full pipeline ---
 
 
 class PipelineGen(LLM):
@@ -200,7 +200,7 @@ class PipelineGen(LLM):
 def test_pipeline_answers_directly_when_the_check_passes():
     gen = PipelineGen("REGLA: [RGPD-cons-40.1]\nSUFICIENTE: sí", [["RGPD-art-6"]])
     lib = FakeLibrary()
-    # el considerando no cuenta como regla → no basta → agente sin pasos → «no basta»
+    # the recital doesn't count as a rule → not enough → agent without steps → "not enough"
     r = respond("¿?", lib, gen, agent="fallback", max_steps=1)
     assert r.research is not None and r.answer.insufficient
     gen = PipelineGen("REGLA: [RGPD-art-6.1]\nSUFICIENTE: sí", [["RGPD-art-6"]])
@@ -236,10 +236,10 @@ def test_only_recitals():
 
     assert only_recitals(answer("RGPD-cons-40", "RGPD-cons-46"))
     assert not only_recitals(answer("RGPD-cons-40", "RGPD-art-6"))
-    assert not only_recitals(answer())  # sin citas: no se puede decir
+    assert not only_recitals(answer())  # no citations: can't tell
 
 
-# --- sesiones de cada proveedor ---
+# --- each provider's sessions ---
 
 
 def test_openai_session_round_trip():
@@ -370,13 +370,13 @@ def test_reading_stops_at_the_context_budget_and_does_not_repeat_text():
             [("leer", {"ids": ["RGPD-art-6", "RGPD-art-4"]})],
             [("terminar", {"regla": "RGPD-art-6.1", "articulos": ["RGPD-art-6", "RGPD-art-4"]})],
         )
-        # Cabe el art. 6 (~110 caracteres) pero no además el 4 (~920).
+        # Art. 6 fits (~110 characters) but art. 4 (~920) doesn't fit as well.
         research = Researcher(FakeLibrary(), llm, max_read_chars=500).research("¿?", [])
     finally:
         del CORPUS["RGPD-art-4"]
     second = llm.session.results[1][0][1]
     assert "Ya leídos antes (el texto está más arriba): RGPD-art-6." in second
     assert "No leídos por límite de contexto: RGPD-art-4." in second
-    assert "[RGPD-art-6.1]" not in second  # no se repite el texto
+    assert "[RGPD-art-6.1]" not in second  # the text isn't repeated
     assert research.steps[1].result == "nada nuevo (límite de lectura: RGPD-art-4)"
-    assert [a.id for a in research.articles] == ["RGPD-art-6"]  # el 4 no se leyó: no cuenta
+    assert [a.id for a in research.articles] == ["RGPD-art-6"]  # art. 4 not read: not counted

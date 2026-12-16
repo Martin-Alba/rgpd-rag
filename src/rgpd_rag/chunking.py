@@ -1,11 +1,11 @@
-"""Troceo de artículos en fragmentos para indexar.
+"""Splitting articles into chunks for indexing.
 
-El modelo de embeddings solo mira los primeros ~512 tokens de cada texto, y artículos como
-el 4 del RGPD (definiciones) pasan de 9.000 caracteres. Por eso cada artículo se parte por
-apartados en fragmentos de tamaño acotado, y cada fragmento lleva delante el nombre del
-artículo: sin él, "3. El plazo será de un mes" no dice de qué habla.
+The embedding model only looks at the first ~512 tokens of each text, and articles such as
+GDPR article 4 (definitions) exceed 9,000 characters. So each article is split by paragraph
+into chunks of bounded size, and each chunk starts with the article's name: without it,
+"3. El plazo será de un mes" doesn't say what it is about.
 
-La búsqueda trabaja con fragmentos, pero al modelo se le pasa siempre el artículo completo.
+Search works on chunks, but the model is always given the full article.
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ MAX_CHARS = 1200
 @dataclass(frozen=True)
 class Chunk:
     article_id: str
-    position: int  # orden del fragmento dentro del artículo
-    text: str  # texto indexado, con el encabezado delante
+    position: int  # order of the chunk within the article
+    text: str  # indexed text, with the heading in front
 
 
 def chunk_article(article: Article, max_chars: int = MAX_CHARS) -> list[Chunk]:

@@ -1,8 +1,8 @@
-"""PostgreSQL + pgvector: un único almacén para vectores, texto completo y metadatos.
+"""PostgreSQL + pgvector: a single store for vectors, full text and metadata.
 
-- Búsqueda semántica: índice HNSW sobre el embedding (distancia coseno).
-- Búsqueda por palabras: tsvector con el diccionario 'spanish' (lematiza y quita stopwords).
-- Metadatos: la tabla de artículos permite buscar "el artículo 9 del RGPD" sin pasar por vectores.
+- Semantic search: HNSW index on the embedding (cosine distance).
+- Keyword search: tsvector with the 'spanish' dictionary (stems and removes stopwords).
+- Metadata: the articles table lets us look up "el artículo 9 del RGPD" without vectors.
 """
 
 from __future__ import annotations
@@ -89,8 +89,8 @@ def insert(
             [(c.article_id, c.position, c.text, v) for c, v in zip(chunks, vectors, strict=True)],
         )
         cur.execute("INSERT INTO meta VALUES ('embedding_model', %s)", (embedding_model,))
-        # Frecuencia de cada lexema (en cuántos fragmentos aparece), para descartar
-        # en las consultas los términos que salen en casi todo ("dat", "tratamient").
+        # Frequency of each lexeme (how many chunks it appears in), to drop terms that appear
+        # almost everywhere ("dat", "tratamient") from queries.
         cur.execute(
             "CREATE TABLE lexeme_stats AS SELECT word, ndoc FROM ts_stat('SELECT tsv FROM chunks')"
         )
@@ -112,7 +112,7 @@ class Hit(NamedTuple):
 
 
 def search_dense(conn: psycopg.Connection, vector: list[float], limit: int) -> list[Hit]:
-    """Fragmentos más cercanos al vector de la pregunta, en orden."""
+    """Chunks closest to the question vector, in order."""
     conn.execute("SET hnsw.ef_search = 100")
     rows = conn.execute(
         "SELECT id, article_id, text FROM chunks ORDER BY embedding <=> %s::vector LIMIT %s",
@@ -121,17 +121,17 @@ def search_dense(conn: psycopg.Connection, vector: list[float], limit: int) -> l
     return [Hit(*r) for r in rows]
 
 
-MAX_DOC_FREQ = 0.10  # lexemas presentes en más del 10 % de los fragmentos no discriminan
+MAX_DOC_FREQ = 0.10  # lexemes found in more than 10% of chunks don't discriminate
 
 
 def search_keyword(conn: psycopg.Connection, query: str, limit: int) -> list[Hit]:
-    """Búsqueda por palabras.
+    """Keyword search.
 
-    - OR entre términos: una pregunta en lenguaje natural casi nunca contiene todas las
-      palabras del artículo, así que AND no devuelve casi nada.
-    - Sin los términos muy frecuentes: con OR, "datos" o "tratamiento" casan con casi todo
-      y el ranking acaba premiando el fragmento más largo.
-    - ts_rank con normalización por longitud (flag 1) por la misma razón.
+    - OR between terms: a natural-language question almost never contains every word of the
+      article, so AND returns almost nothing.
+    - Without very frequent terms: with OR, "datos" or "tratamiento" match almost everything
+      and the ranking ends up rewarding the longest chunk.
+    - ts_rank with length normalization (flag 1) for the same reason.
     """
     rows = conn.execute(
         """

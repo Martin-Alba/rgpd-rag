@@ -156,12 +156,12 @@ VALID = {"RGPD-art-33.1", "RGPD-cons-85.1"}
     ("text", "sufficient"),
     [
         ("REGLA: [RGPD-art-33.1]\nSUFICIENTE: sí\nFALTA: nada", True),
-        # Solo un considerando: no es la regla, aunque el modelo diga «sí».
+        # Only a recital: it isn't the rule, even if the model says "yes".
         ("REGLA: [RGPD-cons-85.1]\nSUFICIENTE: sí\nFALTA: nada", False),
-        # Etiqueta que no está en el contexto.
+        # Tag that isn't in the context.
         ("REGLA: [RGPD-art-9.1]\nSUFICIENTE: sí\nFALTA: nada", False),
         ("REGLA: ninguna\nSUFICIENTE: sí\nFALTA: nada", False),
-        # Sin línea REGLA no hay nada que verificar: no basta.
+        # Without a REGLA line there is nothing to verify: not enough.
         ("SUFICIENTE: sí\nFALTA: nada", False),
     ],
 )
@@ -178,6 +178,6 @@ def test_rule_tags_are_kept():
 
 
 def test_without_context_tags_the_verdict_alone_is_read():
-    # parse_coverage sin `valid_tags` (no hay contexto contra el que validar) lee solo el veredicto.
+    # parse_coverage without `valid_tags` (no context to validate against) reads only the verdict.
     assert parse_coverage("SUFICIENTE: sí").sufficient
     assert not parse_coverage("SUFICIENTE: no").sufficient

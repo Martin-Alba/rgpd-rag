@@ -1,4 +1,4 @@
-"""Elige con qué modelo se generan las respuestas según `LLM_PROVIDER`."""
+"""Picks the model that generates answers, based on `LLM_PROVIDER`."""
 
 from __future__ import annotations
 

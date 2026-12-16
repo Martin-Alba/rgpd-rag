@@ -1,4 +1,4 @@
-"""Contexto en texto plano: cada apartado con una etiqueta que el modelo puede citar."""
+"""Plain-text context: each paragraph with a tag the model can cite."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from .sources import Article
 
 
 def tag(article: Article, index: int) -> str:
-    """Etiqueta del apartado `index` (0-based) de un artículo: `RGPD-art-33.1`."""
+    """Tag of paragraph `index` (0-based) of an article: `RGPD-art-33.1`."""
     return f"{article.id}.{index + 1}"
 
 

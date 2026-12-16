@@ -1,9 +1,9 @@
-"""Reordenación con un cross-encoder.
+"""Reranking with a cross-encoder.
 
-Los embeddings comparan pregunta y fragmento por separado: cada uno se resume en un vector
-y luego se miden distancias. Un cross-encoder lee la pregunta y el fragmento juntos y puntúa
-cuánto responde uno al otro. Es más preciso, pero también más lento (una pasada del modelo
-por par), así que solo se aplica a los ~40 candidatos que traen los buscadores.
+Embeddings compare question and chunk separately: each is reduced to a vector and then
+distances are measured. A cross-encoder reads the question and the chunk together and scores
+how well one answers the other. It is more accurate but also slower (one model pass per pair),
+so it is only applied to the ~40 candidates the retrievers return.
 """
 
 from __future__ import annotations

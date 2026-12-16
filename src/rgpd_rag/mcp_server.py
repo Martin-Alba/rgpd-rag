@@ -1,13 +1,14 @@
-"""Servidor MCP: el RGPD y la LOPDGDD como herramientas para cualquier cliente MCP.
+"""MCP server: the GDPR (RGPD) and the LOPDGDD as tools for any MCP client.
 
-Expone `buscar` y `leer`, las mismas herramientas que usa el agente (`library.py`). No expone
-«preguntar»: quien llama ya es un modelo y le basta con buscar y leer el texto oficial.
+Exposes `buscar` (search) and `leer` (read), the same tools the agent uses (`library.py`). It
+doesn't expose "ask": the caller is already a model, and searching and reading the official
+text is all it needs. Tool names, descriptions and output stay in Spanish, like the corpus.
 
     rgpd-rag mcp                         # stdio
-    claude mcp add rgpd -- uv --directory /ruta/a/rgpd-rag run rgpd-rag mcp
+    claude mcp add rgpd -- uv --directory /path/to/rgpd-rag run rgpd-rag mcp
 
-La conexión a PostgreSQL y el modelo de embeddings se cargan en la primera llamada, para que el
-servidor arranque al instante. Nada se escribe en stdout: es el canal del protocolo.
+The PostgreSQL connection and the embedding model load on the first call, so the server
+starts instantly. Nothing is written to stdout: it is the protocol channel.
 """
 
 from __future__ import annotations
@@ -62,7 +63,7 @@ def build_server(get_library: Callable[[], Library]) -> MCPServer:
 
 
 def _default_library() -> Callable[[], Library]:
-    """Abre la conexión y carga el modelo la primera vez que se usa una herramienta."""
+    """Opens the connection and loads the model the first time a tool is used."""
     state: dict[str, Library] = {}
 
     def get() -> Library:
@@ -79,7 +80,7 @@ def _default_library() -> Callable[[], Library]:
             conn = psycopg.connect(settings.database_url, autocommit=True)
             register_vector(conn)
             if db.indexed_model(conn) is None:
-                raise RuntimeError("La base de datos está vacía. Ejecuta antes: rgpd-rag index")
+                raise RuntimeError("The database is empty. Run first: rgpd-rag index")
             retriever = Retriever(conn, Embedder(settings.embedding_model))
             state["library"] = Library(retriever, settings.retrieval_mode)
         return state["library"]

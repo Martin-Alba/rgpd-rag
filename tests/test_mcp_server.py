@@ -1,4 +1,4 @@
-"""El servidor MCP con un cliente MCP real, en el mismo proceso y sin base de datos."""
+"""The MCP server with a real MCP client, in the same process and without a database."""
 
 import anyio
 from mcp import Client

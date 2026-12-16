@@ -1,13 +1,13 @@
-"""Generación con cualquier servidor compatible con la API de OpenAI (`/v1/chat/completions`).
+"""Generation with any server compatible with the OpenAI API (`/v1/chat/completions`).
 
-Sirve para modelos locales (Ollama, LM Studio, llama.cpp, mlx-lm) y para APIs en la nube con
-el mismo formato (Groq, OpenRouter…).
+Works with local models (Ollama, LM Studio, llama.cpp, mlx-lm) and with cloud APIs that use
+the same format (Groq, OpenRouter…).
 
-Estos modelos no tienen citas nativas como Claude. Cada apartado se envía con una etiqueta
-(`[RGPD-art-33.1]`), se pide al modelo que la copie detrás de cada frase y, al recibir la
-respuesta, se comprueba que cada etiqueta existe en el contexto enviado. Las que no existen se
-descartan y se cuentan en `Answer.invalid_citations`: la garantía que con Claude da la API,
-aquí la da este código.
+These models have no native citations like Claude. Each paragraph is sent with a tag
+(`[RGPD-art-33.1]`), the model is asked to copy it after each sentence and, when the answer
+arrives, the code checks that each tag exists in the context that was sent. Tags that don't
+exist are discarded and counted in `Answer.invalid_citations`: the guarantee the API gives
+with Claude is given here by this code.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ _THINK = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 
 
 def parse_citations(text: str, articles: list[Article]) -> tuple[list[Segment], list[str]]:
-    """Separa el texto en tramos con sus citas y devuelve también las etiquetas inválidas."""
+    """Splits the text into spans with their citations, and also returns the invalid tags."""
     blocks: dict[str, tuple[Article, int]] = {
         tag(a, i): (a, i) for a in articles for i in range(len(a.paragraphs))
     }
@@ -59,12 +59,12 @@ def parse_citations(text: str, articles: list[Article]) -> tuple[list[Segment], 
         chunk = text[pos : m.start()]
         if chunk.strip() or not segments:
             segments.append(Segment(chunk, citations))
-        else:  # etiquetas seguidas: [a] [b] → se suman al tramo anterior
+        else:  # consecutive tags: [a] [b] → added to the previous span
             segments[-1].citations.extend(citations)
         pos = m.end()
     if pos < len(text):
         segments.append(Segment(text[pos:]))
-    for s in segments:  # sin duplicados dentro de un tramo
+    for s in segments:  # no duplicates within a span
         seen: dict[tuple[str, int], Citation] = {}
         for c in s.citations:
             seen.setdefault((c.article_id, c.start_block), c)
@@ -137,11 +137,11 @@ class OpenAICompatibleGenerator:
         )
 
     def check(self, question: str, articles: list[Article]) -> str:
-        """Pregunta si los artículos bastan (ver coverage.py). Devuelve el texto tal cual."""
+        """Asks whether the articles are enough (see coverage.py). Returns the raw text."""
         from .coverage import CHECK_INSTRUCTION
 
-        # Mismo sistema y mismo contexto que la respuesta, con la instrucción al final: el
-        # servidor reutiliza el prefijo ya procesado (caché de prefijo) al generar la respuesta.
+        # Same system prompt and context as the answer, with the instruction at the end: the
+        # server reuses the already processed prefix (prefix cache) when generating the answer.
         body = self.build_request(question, articles)
         body["messages"][1]["content"] += f"\n\n{CHECK_INSTRUCTION}"
         body["max_tokens"] = 300
@@ -153,7 +153,7 @@ class OpenAICompatibleGenerator:
 
 
 class OpenAIAgentSession:
-    """Conversación con herramientas en formato OpenAI (`tool_calls` y mensajes `role: tool`)."""
+    """Tool-use conversation in OpenAI format (`tool_calls` and `role: tool` messages)."""
 
     def __init__(self, gen: OpenAICompatibleGenerator, system: str, user: str, tools: list[dict]):
         self.gen = gen
@@ -215,7 +215,7 @@ class OpenAIAgentSession:
 
 
 def _arguments(fn: dict) -> dict:
-    """Los argumentos llegan como JSON en texto (OpenAI) o ya como objeto (algunos servidores)."""
+    """Arguments arrive as a JSON string (OpenAI) or already as an object (some servers)."""
     args = fn.get("arguments") or {}
     if isinstance(args, str):
         try:

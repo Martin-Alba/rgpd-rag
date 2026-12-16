@@ -1,8 +1,10 @@
 # RGPD RAG
 
-Responde preguntas sobre protección de datos en España con el **RGPD** y la **LOPDGDD**, y cada frase de la respuesta cita el apartado exacto del que sale.
+Answers questions about data protection in Spain using the **GDPR** (RGPD in Spanish) and Spain's data protection law, the **LOPDGDD**. Every sentence of the answer cites the exact paragraph it comes from.
 
-> *English summary:* retrieval-augmented Q&A over the EU GDPR and Spain's data protection law (LOPDGDD), with a tool-using search agent that kicks in when retrieval misses the governing article, and an MCP server exposing the corpus. It runs on Python, FastAPI, PostgreSQL + pgvector, local multilingual embeddings and Claude's search-result citations, or any OpenAI-compatible model (Ollama, LM Studio, Groq…) with citations validated in code. It ships with a labelled retrieval eval: dense retrieval with `bge-m3` reached 84% hit@5. Hybrid search and a cross-encoder reranker were measured and made the results worse on this set, so they are off by default.
+When retrieval misses the article that governs the question, a tool-using search agent looks for it. The same search and read tools are also exposed through an MCP server. Built with Python, FastAPI, PostgreSQL + pgvector and local multilingual embeddings. Answers come from Claude, with the API's search-result citations, or from any OpenAI-compatible model (Ollama, LM Studio, Groq…), with citations validated in code.
+
+The app, the prompts and the answers are in Spanish because the corpus is Spanish and EU law in Spanish. Code and docs are in English.
 
 ```
 Pregunta: "Nos han hackeado la base de datos de clientes, ¿a quién hay que avisar?"
@@ -15,218 +17,219 @@ un alto riesgo para sus derechos [2]…
 [2] RGPD · Artículo 34. Comunicación de una violación de la seguridad…  (apartado 1)
 ```
 
-*Ejemplo ilustrativo del formato. La respuesta real la genera Claude en cada consulta.*
+*An illustrative example of the format: "We've been hacked, who do we have to notify?" → the supervisory authority within 72 hours [1], and the people affected when there is a high risk [2]. The real answer is generated on each request.*
 
-No es asesoramiento jurídico.
+Not legal advice.
 
-## Cómo funciona
+## How it works
 
 ```
-BOE (XML oficial)            ┌──────────── índice ─────────────┐
- RGPD + LOPDGDD consolidada → artículos → fragmentos → bge-m3 → PostgreSQL + pgvector
-                              (apartados)  (≤1.200 car.)        (vectores, texto completo,
-                                                                 metadatos)
+BOE (official XML)           ┌──────────── index ──────────────┐
+ GDPR + consolidated LOPDGDD → articles → chunks → bge-m3 → PostgreSQL + pgvector
+                              (paragraphs) (≤1,200 chars)      (vectors, full text,
+                                                                metadata)
 
-Pregunta ─┬─ ¿cita "artículo 9 del RGPD"? → búsqueda por metadatos ─┐
-          └─ embedding de la pregunta → vecinos más cercanos ───────┴→ 6 artículos
+Question ─┬─ cites "artículo 9 del RGPD"? → metadata lookup ─────┐
+          └─ question embedding → nearest neighbours ────────────┴→ 6 articles
                                                                         │
-          comprobación: ¿algún apartado (no un considerando) fija la regla?
-             ├─ sí → respuesta con citas
-             └─ no → agente: buscar / leer / terminar (máx. 6 pasos)
-                       ├─ encuentra la regla → respuesta con citas
-                       └─ no                 → «los artículos no bastan», con lo que falta
+          check: does any paragraph (not a recital) state the rule?
+             ├─ yes → answer with citations
+             └─ no  → agent: search / read / finish (max. 6 steps)
+                       ├─ finds the rule → answer with citations
+                       └─ doesn't        → "the articles aren't enough", plus what's missing
 
-Respuesta con citas: Claude recibe un bloque search_result por artículo y un texto por
-apartado, y devuelve la respuesta en tramos con los apartados que respaldan cada uno.
+Answer with citations: Claude gets one search_result block per article and one text block
+per paragraph, and returns the answer in spans, each with the paragraphs that support it.
 ```
 
-### Decisiones y por qué
+### Decisions and why
 
-- **Texto oficial del BOE, no PDFs ni webs de terceros.** El RGPD se descarga del XML que publica el BOE y la LOPDGDD de la API de datos abiertos, en su versión consolidada. Se trocea por artículos, considerandos y disposiciones, con los apartados separados (`sources.py`).
-- **Se indexan fragmentos, pero al modelo le llega el artículo entero.**
-  - El modelo de embeddings solo mira unos 512 tokens, y el artículo 4 del RGPD (definiciones) pasa de 9.000 caracteres. Por eso se indexa por fragmentos, y cada fragmento lleva delante el nombre del artículo: sin él, «3. El plazo será de un mes» no dice de qué habla.
-  - Para responder, en cambio, se pasa el artículo completo, para que el modelo vea la regla y sus excepciones juntas.
-- **Citas de la API, no del prompt.** Cada artículo se envía como un bloque [`search_result`](https://platform.claude.com/docs/en/build-with-claude/search-results), con un bloque de texto por apartado.
-  - La API devuelve qué apartados respaldan cada frase. El modelo no puede citar algo que no estaba en el contexto.
-  - La web resalta el apartado citado.
-- **Las referencias explícitas van por metadatos.** Si la pregunta dice «artículo 9 del RGPD», ese artículo se busca directamente y va primero. Un vector no distingue bien el 9 del 19.
-- **Un solo almacén.** PostgreSQL con pgvector guarda vectores (índice HNSW), texto completo (`tsvector` en español) y metadatos. Un servicio menos que mantener.
-- **Embeddings locales.** No necesitan clave ni cuestan nada por consulta, así que la evaluación de la búsqueda se puede repetir gratis.
-- **Claude o un modelo local, con la misma interfaz** (`LLM_PROVIDER`).
-  - Los modelos sin citas nativas reciben cada apartado con una etiqueta (`[RGPD-art-33.1]`) y la copian detrás de cada frase.
-  - Al recibir la respuesta se comprueba que cada etiqueta existe en el contexto enviado. Las que no existen se descartan y se cuentan.
-  - La garantía que con Claude da la API, aquí la da el código (`openai_compatible.py`).
-- **Comprobación previa: el modelo debe señalar la regla, no solo decir «basta»** (`coverage.py`).
-  - Un «sí/no» a secas no sirvió: con seis considerandos genéricos, el modelo contestaba «sí».
-  - Ahora tiene que señalar la etiqueta del apartado que fija la regla. El código exige que exista en el contexto y que no sea un considerando, que explica la norma pero no la fija.
-- **El agente solo entra cuando hace falta** (`agent.py`, `pipeline.py`).
-  - Entra cuando la comprobación dice que no basta, o cuando la respuesta se apoya solo en considerandos.
-  - Investiga, pero no responde: termina señalando la regla, que se valida igual que en la comprobación. La respuesta la redacta el mismo código de siempre.
-  - Decisiones y resultados en [`docs/agente-y-mcp.md`](docs/agente-y-mcp.md).
-- **Fallbacks del lado del servidor** (`fallbacks: "default"`): si un clasificador de seguridad rechaza la petición, la API la repite con el modelo alternativo recomendado, en la misma llamada.
+- **Official BOE text, not PDFs or third-party sites.** The GDPR is downloaded from the XML published by the BOE (Spain's official gazette) and the LOPDGDD from its open data API, in the consolidated version. Both are split into articles, recitals and provisions, with paragraphs kept separate (`sources.py`).
+- **Chunks are indexed, but the model gets the whole article.**
+  - The embedding model only looks at about 512 tokens, and GDPR article 4 (definitions) is over 9,000 characters. So the index works on chunks, and each chunk is prefixed with its article's name: without it, «3. El plazo será de un mes» ("3. The deadline is one month") says nothing about the topic.
+  - To answer, the full article is passed instead, so the model sees the rule and its exceptions together.
+- **Citations from the API, not from the prompt.** Each article is sent as a [`search_result`](https://platform.claude.com/docs/en/build-with-claude/search-results) block, with one text block per paragraph.
+  - The API returns which paragraphs support each sentence. The model can't cite something that wasn't in the context.
+  - The web UI highlights the cited paragraph.
+- **Explicit references go through metadata.** If the question says «artículo 9 del RGPD», that article is fetched directly and goes first. A vector doesn't tell 9 from 19 reliably.
+- **One store.** PostgreSQL with pgvector holds the vectors (HNSW index), full text (Spanish `tsvector`) and metadata. One less service to run.
+- **Local embeddings.** No key and no cost per query, so the retrieval eval can be rerun for free.
+- **Claude or a local model, behind the same interface** (`LLM_PROVIDER`).
+  - Models without native citations get each paragraph with a tag (`[RGPD-art-33.1]`) and copy it after each sentence.
+  - When the answer comes back, the code checks that every tag exists in the context that was sent. Tags that don't are dropped and counted.
+  - The guarantee the API gives with Claude is given here by the code (`openai_compatible.py`).
+- **Pre-check: the model must point to the rule, not just say "enough"** (`coverage.py`).
+  - A bare yes/no didn't work: given six generic recitals, the model answered "yes".
+  - Now it has to name the tag of the paragraph that states the rule. The code requires it to exist in the context and not to be a recital, since recitals explain the law but don't lay down the rule.
+- **The agent only runs when needed** (`agent.py`, `pipeline.py`).
+  - It runs when the check says the articles aren't enough, or when the answer relies only on recitals.
+  - It researches but doesn't answer: it finishes by naming the rule, which is validated the same way as in the check. The answer is written by the same code as always.
+  - Decisions and results in [`docs/agent-and-mcp.md`](docs/agent-and-mcp.md).
+- **Server-side fallbacks** (`fallbacks: "default"`): if a safety classifier rejects the request, the API retries it with the recommended fallback model, within the same call.
 
-## Evaluación
+## Evaluation
 
-`eval/preguntas.jsonl` tiene 32 preguntas escritas como las haría alguien sin formación jurídica («¿Mi jefe puede leer mis correos?»), no con las palabras del artículo. Cada una lleva anotados los artículos que la responden, comprobados en el texto.
+`eval/questions.jsonl` has 32 questions written the way someone without legal training would ask them («¿Mi jefe puede leer mis correos?», "Can my boss read my emails?"), not in the words of the article. Each one is labelled with the articles that answer it, checked against the text.
 
-### Búsqueda
+### Retrieval
 
-`rgpd-rag eval` mide si los artículos esperados llegan al contexto, sin llamar a ningún modelo de lenguaje:
+`rgpd-rag eval` measures whether the expected articles reach the context, without calling any language model:
 
-- **Acierto@k:** % de preguntas con algún artículo esperado entre los k primeros.
-- **MRR@10:** media de 1/posición del primer artículo esperado. Premia que salga primero, no solo que salga.
+- **Hit@k:** % of questions with at least one expected article in the top k.
+- **MRR@10:** mean of 1/rank of the first expected article. Rewards it coming first, not just showing up.
 
-Resultado actual (`eval/resultados.md`):
+Current results (`eval/retrieval.md`):
 
-| Método | Acierto@1 | Acierto@3 | Acierto@5 | MRR@10 | Latencia |
+| Method | Hit@1 | Hit@3 | Hit@5 | MRR@10 | Latency |
 |---|---|---|---|---|---|
-| Palabras (PostgreSQL full text) | 9% | 25% | 38% | 0.20 | 1 ms |
-| **Semántica (bge-m3)** | **50%** | **72%** | **84%** | **0.65** | 28 ms |
-| Híbrida (RRF) | 34% | 44% | 56% | 0.45 | 31 ms |
-| Híbrida + reranker (bge-reranker-v2-m3) | 44% | 69% | 78% | 0.60 | 1.596 ms |
+| Keyword (PostgreSQL full text) | 9% | 25% | 38% | 0.20 | 1 ms |
+| **Dense (bge-m3)** | **50%** | **72%** | **84%** | **0.65** | 20 ms |
+| Hybrid (RRF) | 34% | 44% | 56% | 0.45 | 21 ms |
+| Hybrid + reranker (bge-reranker-v2-m3) | 44% | 69% | 78% | 0.60 | 1,529 ms |
 
-#### Cómo se llegó aquí
+#### How it got here
 
-Cada cambio se midió con el mismo conjunto de preguntas (acierto@5 / MRR@10):
+Each change was measured on the same question set (Hit@5 / MRR@10):
 
-| Paso | Palabras | Semántica | Híbrida |
+| Step | Keyword | Dense | Hybrid |
 |---|---|---|---|
-| 1. Línea base: `multilingual-e5-small`, OR de todas las palabras | 9% / 0.05 | 53% / 0.34 | 44% / 0.29 |
-| 2. Ignorar términos presentes en más del 10 % de los fragmentos | 38% / 0.20 | = | 38% / 0.31 |
+| 1. Baseline: `multilingual-e5-small`, OR of all words | 9% / 0.05 | 53% / 0.34 | 44% / 0.29 |
+| 2. Ignore terms present in more than 10% of chunks | 38% / 0.20 | = | 38% / 0.31 |
 | 3. `multilingual-e5-base` | = | 66% / 0.50 | 56% / 0.40 |
 | 4. `bge-m3` | = | **84% / 0.65** | 56% / 0.45 |
-| 5. Reranker sobre candidatos de los dos buscadores | | | 78% / 0.60 |
-| 6. Reranker solo sobre candidatos semánticos | | 81% / 0.60 | |
+| 5. Reranker over candidates from both retrievers | | | 78% / 0.60 |
+| 6. Reranker over dense candidates only | | 81% / 0.60 | |
 
-**Conclusiones:**
+**Conclusions:**
 
-- **Lo que más pesa es el modelo de embeddings.** El problema de fondo es de vocabulario: la gente pregunta «nos han hackeado» y la ley dice «violación de la seguridad de los datos personales». Un modelo mejor salva más esa distancia que cualquier truco posterior.
-- **La búsqueda por palabras empeoraba la híbrida.** Por eso la búsqueda por defecto es solo semántica (`RETRIEVAL_MODE=dense`). Sumar las dos listas solo compensa cuando las dos aciertan parecido.
-- **El reranker no mejoró nada en este conjunto** y añade ~1,5 s por pregunta en CPU. Se queda como opción (`RERANKER_MODEL`, `RETRIEVAL_MODE=rerank`) y como fila de la tabla, pero apagado.
-- **El conjunto es pequeño.** Con 32 preguntas, una pregunta son 3 puntos. Las diferencias grandes de la tabla son fiables; las de 3–6 puntos, no.
-- **Qué falla todavía.** Casi todos los fallos tienen la misma causa: la respuesta está en un artículo genérico («licitud del tratamiento», art. 6) y le ganan artículos más específicos que comparten vocabulario con la pregunta. Es lo que intenta resolver el agente.
+- **The embedding model matters most.** The underlying problem is vocabulary: people ask «nos han hackeado» ("we've been hacked") and the law says «violación de la seguridad de los datos personales» ("personal data breach"). A better model closes that gap more than any later trick.
+- **Keyword search made hybrid worse.** That's why the default is dense only (`RETRIEVAL_MODE=dense`). Fusing two rankings only pays off when both are about equally good.
+- **The reranker didn't improve anything on this set** and adds ~1.5 s per question on CPU. It stays as an option (`RERANKER_MODEL`, `RETRIEVAL_MODE=rerank`) and as a row in the table, but switched off.
+- **The set is small.** With 32 questions, one question is 3 points. The large differences in the table are reliable; those of 3–6 points are not.
+- **What still fails.** Almost all misses have the same cause: the answer is in a general article ("lawfulness of processing", art. 6) and more specific articles that share vocabulary with the question rank above it. This is what the agent tries to fix.
 
-### Respuestas
+### Answers
 
-`rgpd-rag eval-answers` hace el recorrido completo (búsqueda, comprobación, agente y respuesta) con las 32 preguntas y separa los fallos según su origen:
+`rgpd-rag eval-answers` runs the whole pipeline (retrieval, check, agent and answer) on the 32 questions and splits the failures by where they come from:
 
-- **El artículo esperado llegó en la búsqueda (28 preguntas):** lo correcto es citarlo. Decir «no basta» es una falsa alarma.
-- **No llegó (4):** lo correcto es recuperarlo con el agente o avisar. Responder sin él puede engañar.
-- **`--sin-esperado`:** oculta a propósito los artículos esperados, a la búsqueda y a las herramientas del agente. Convierte las 32 preguntas en casos en los que lo correcto es avisar.
+- **The expected article was retrieved (28 questions):** the right outcome is to cite it. Saying "not enough" is a false alarm.
+- **It wasn't (4):** the right outcome is to recover it with the agent, or to warn. Answering without it can mislead.
+- **`--without-expected`:** deliberately hides the expected articles, from retrieval and from the agent's tools. This turns all 32 questions into cases where the right outcome is to warn.
 
-Resultados con `gemma4:12b-mlx` (Ollama, Mac M4 Pro de 24 GB). Las cinco ejecuciones usan el mismo código y la misma búsqueda.
+Results with `gemma4:12b-mlx` (Ollama, Mac M4 Pro, 24 GB), 16/12/2026. All five runs use the same code and the same retrieval.
 
-| Contexto normal | Sin comprobación | Comprobación | Comprobación + agente |
+| Normal context | No check | Check | Check + agent |
 |---|---|---|---|
-| El artículo llegó (28): lo cita | 28 | 28 | 28 |
-| El artículo llegó (28): «no basta» por error | 0 | 0 | 0 |
-| No llegó (4): **lo recupera** y lo cita | 0 | 0 | **3** |
-| No llegó (4): avisa | 0 | 2 | 0 |
-| No llegó (4): **responde sin él** | 4 | 2 | **1** |
-| Citas inventadas (descartadas por el código) | 1 de 311 | 0 de 279 | 0 de 304 |
-| Tiempo por respuesta, mediana / máximo | 17 s / 31 s | 25 s / 59 s | 29 s / 72 s |
+| Article retrieved (28): cites it | 28 | 28 | 28 |
+| Article retrieved (28): "not enough" by mistake | 0 | 0 | 0 |
+| Not retrieved (4): **recovers it** and cites it | 0 | 0 | **3** |
+| Not retrieved (4): warns | 0 | 2 | 0 |
+| Not retrieved (4): **answers without it** | 4 | 2 | **1** |
+| Invented citations (dropped by the code) | 0 of 301 | 0 of 282 | 0 of 307 |
+| Time per answer, median / max | 17 s / 34 s | 25 s / 59 s | 27 s / 59 s |
 
-| Artículos esperados ocultos (32) | Comprobación | Comprobación + agente |
+| Expected articles hidden (32) | Check | Check + agent |
 |---|---|---|
-| Avisa de que no basta | **24** | 19 |
-| Responde sin el artículo esperado | 8 | 13 (9 dados por buenos en la comprobación, 4 por el agente) |
-| Citas inventadas | 0 de 79 | 0 de 134 |
-| Tiempo por respuesta, mediana | 12 s | 29 s |
+| Warns that it's not enough | **24** | 19 |
+| Answers without the expected article | 8 | 13 (9 passed by the check, 4 by the agent) |
+| Invented citations | 0 of 88 | 0 of 109 |
+| Time per answer, median | 12 s | 28 s |
 
-Informes completos en `eval/`:
+Full reports in `eval/`:
 
-| Configuración | Contexto normal | Artículos esperados ocultos |
+| Configuration | Normal context | Expected articles hidden |
 |---|---|---|
-| Sin comprobación | `generacion-gemma4-12b-mlx-sin-comprobacion.md` | — |
-| Comprobación | `generacion-gemma4-12b-mlx-agente-off.md` | `generacion-gemma4-12b-mlx-agente-off-sin-esperado.md` |
-| Comprobación + agente | `generacion-gemma4-12b-mlx.md` | `generacion-gemma4-12b-mlx-sin-esperado.md` |
+| No check | `answers-gemma4-12b-mlx-no-check.md` | — |
+| Check | `answers-gemma4-12b-mlx-agent-off.md` | `answers-gemma4-12b-mlx-agent-off-without-expected.md` |
+| Check + agent | `answers-gemma4-12b-mlx.md` | `answers-gemma4-12b-mlx-without-expected.md` |
 
-**Lectura, tras revisar las respuestas a mano:**
+**Reading, after reviewing the answers by hand:**
 
-- **El agente resuelve 3 de los 4 fallos reales de la búsqueda.** Licitud llega al art. 6, datos de salud al art. 9 y transferencias a EE. UU. al art. 45, sin ninguna falsa alarma. El que queda («¿hay que conservar los datos que se borran?») no llega al agente: la comprobación da por bueno el art. 33 de la LOPDGDD, que regula el bloqueo para el encargado, cuando la pregunta es del responsable (art. 32).
-- **Cuando la regla de verdad no está a su alcance, el agente busca alternativas.** Por eso, con los artículos ocultos, avisa menos (19 frente a 24). De sus 4 respuestas:
-  - **1 es correcta:** la desconexión digital, con la disposición final 13.ª.
-  - **2 dicen abiertamente** que el texto no concreta lo que se pregunta.
-  - **1 engaña:** datos de salud respondidos con el art. 6, sin el art. 9.
-- **La comprobación tampoco detecta confusiones entre artículos vecinos.** Ejemplos con los artículos ocultos:
-  - infracciones «graves» (art. 73) usadas para una pregunta sobre las «muy graves» (art. 72);
-  - el art. 14 (datos no obtenidos del interesado) en lugar del 13;
-  - el bloqueo del encargado en lugar del del responsable.
-- **Que no haya citas inventadas no garantiza una respuesta correcta.** La única cita inventada (`[LOPDGDD-art-89.12]`, cuando el art. 89 tiene 4 apartados) la descartó el código. Las respuestas que engañan citan apartados que existen.
-- **Coste:** la comprobación tarda unos 11 s de mediana, y el agente, cuando entra, unos 12 s más.
-- **Con 32 preguntas y un modelo que varía entre ejecuciones,** diferencias de 1–3 preguntas no son concluyentes. En ejecuciones anteriores, con el código previo a las últimas correcciones, el caso del agente que engañaba fue otro (la geolocalización), y la comprobación dio una falsa alarma que esta vez no aparece.
-- **El prompt de la comprobación se ajustó viendo estas mismas preguntas.** No hay un conjunto separado para validarlo; las cifras pueden ser optimistas.
-- **No mide si cada frase dice lo mismo que el apartado citado.** Por eso los informes incluyen las respuestas completas, y estos casos se encontraron leyéndolas.
+- **The agent fixes 3 of the 4 real retrieval misses.** Lawfulness reaches art. 6, health data art. 9 and transfers to the US art. 45, with no false alarms. The remaining one («¿hay que conservar los datos que se borran?», "do deleted data have to be kept?") never reaches the agent: the check accepts LOPDGDD art. 33, which regulates blocking for the processor, when the question is about the controller (art. 32).
+- **When the real rule is out of reach, the agent looks for alternatives.** That's why, with the articles hidden, it warns less often (19 vs 24). Of its 4 answers:
+  - **1 is correct:** the right to digital disconnection, via the 13th final provision.
+  - **3 say openly** that the text doesn't settle what was asked (reading work email, GPS tracking, how long to keep CCTV recordings).
 
-## Puesta en marcha
+  In the previous run (15/12/2026), one of them misled: health data answered with art. 6, without art. 9. This time the agent ran out of steps on that question and warned.
+- **The check doesn't catch confusion between neighbouring articles.** Examples with the articles hidden, where the check accepted:
+  - "serious" infringements (art. 73) used for a question about "very serious" ones (art. 72);
+  - art. 14 (data not obtained from the data subject) instead of 13;
+  - blocking for the processor instead of for the controller.
+- **No invented citations doesn't mean a correct answer.** None of these runs produced one (the previous run had one, `[LOPDGDD-art-89.12]` when art. 89 has 4 paragraphs, and the code dropped it). The misleading answers cite paragraphs that exist.
+- **Cost:** the check takes about 10 s (median), and the agent, when it runs, about 11 s more. With the articles hidden, 16 of its 23 investigations end by running out of steps instead of giving up early, so it spends all 6 steps.
+- **With 32 questions and a model that varies between runs,** differences of 1–3 questions aren't conclusive. Against the previous run (15/12/2026) the outcome counts are identical, but which answers mislead changes (health data, above). Earlier still, with the code before the last fixes, the check raised a false alarm that hasn't come back.
+- **The check prompt was tuned while looking at these same questions.** There is no separate set to validate it; the figures may be optimistic.
+- **It doesn't measure whether each sentence says the same as the cited paragraph.** That's why the reports include the full answers; these cases were found by reading them.
 
-Requisitos: Python 3.11+, [uv](https://docs.astral.sh/uv/) y Docker. Para generar respuestas hace falta, además, una clave de la [API de Claude](https://platform.claude.com/) o un modelo local (ver más abajo).
+## Getting started
+
+Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/) and Docker. To generate answers you also need a [Claude API](https://platform.claude.com/) key or a local model (see below).
 
 ```bash
-cp .env.example .env              # añade ANTHROPIC_API_KEY si vas a usar Claude
-docker compose up -d              # PostgreSQL + pgvector en el puerto 5433
+cp .env.example .env              # add ANTHROPIC_API_KEY if you'll use Claude
+docker compose up -d              # PostgreSQL + pgvector on port 5433
 uv sync
-uv run rgpd-rag index             # trocea data/corpus.jsonl, calcula embeddings y carga la BD
-                                  # (la primera vez descarga bge-m3, ~2,3 GB)
+uv run rgpd-rag index             # chunks data/corpus.jsonl, computes embeddings, loads the DB
+                                  # (downloads bge-m3 the first time, ~2.3 GB)
 
-uv run rgpd-rag search "¿Mi jefe puede leer mis correos?"     # solo recuperación
-uv run rgpd-rag eval                                          # evaluación de la búsqueda
+uv run rgpd-rag search "¿Mi jefe puede leer mis correos?"     # retrieval only
+uv run rgpd-rag eval                                          # retrieval eval
 uv run --env-file .env rgpd-rag ask "¿Mi jefe puede leer mis correos?"
-uv run --env-file .env rgpd-rag serve                         # web en http://127.0.0.1:8000
-uv run --env-file .env rgpd-rag eval-answers --limit 10 --save # evaluación de las respuestas
+uv run --env-file .env rgpd-rag serve                         # web UI at http://127.0.0.1:8000
+uv run --env-file .env rgpd-rag eval-answers --limit 10 --save # answer eval
 ```
 
-`data/corpus.jsonl` ya viene generado. Para regenerarlo desde el BOE: `uv run rgpd-rag download`.
+`data/corpus.jsonl` is already generated. To rebuild it from the BOE: `uv run rgpd-rag download`.
 
-### Con un modelo local o gratuito
+### With a local or free model
 
-Sin clave de Claude, con [Ollama](https://ollama.com):
+Without a Claude key, using [Ollama](https://ollama.com):
 
 ```bash
-LLM_PROVIDER=openai-compatible LLM_MODEL=<modelo de `ollama list`> LLM_REASONING_EFFORT=none \
+LLM_PROVIDER=openai-compatible LLM_MODEL=<model from `ollama list`> LLM_REASONING_EFFORT=none \
   uv run rgpd-rag ask "¿Con qué edad puede un menor dar su consentimiento en España?"
 ```
 
-Vale cualquier servidor con la API de OpenAI: LM Studio, llama.cpp o APIs con capa gratuita como Groq u OpenRouter (con `LLM_BASE_URL` y `LLM_API_KEY`).
+Any server with the OpenAI API works: LM Studio, llama.cpp, or APIs with a free tier such as Groq or OpenRouter (set `LLM_BASE_URL` and `LLM_API_KEY`).
 
-Cuenta con la memoria. Seis artículos de contexto son entre 2.000 y 6.000 tokens. En un Mac con 24 GB, un modelo de 27B cuantizado a 4 bits (18 GB) se quedaba sin memoria con contextos de unos 2.700 tokens. Uno de 12B (`gemma4:12b-mlx`, 7,7 GB) cabe con margen.
+Mind the memory. Six articles of context are 2,000 to 6,000 tokens. On a 24 GB Mac, a 27B model quantized to 4 bits (18 GB) ran out of memory with contexts of about 2,700 tokens. A 12B one (`gemma4:12b-mlx`, 7.7 GB) fits with room to spare.
 
-### Servidor MCP
+### MCP server
 
-`rgpd-rag mcp` expone `buscar` y `leer`, las mismas herramientas del agente, para cualquier cliente MCP:
+`rgpd-rag mcp` exposes `buscar` (search) and `leer` (read), the agent's own tools, to any MCP client:
 
 ```bash
-claude mcp add rgpd -- uv --directory /ruta/a/rgpd-rag run rgpd-rag mcp
+claude mcp add rgpd -- uv --directory /path/to/rgpd-rag run rgpd-rag mcp
 ```
 
 ### API
 
-| Método | Ruta | Qué hace |
+| Method | Path | What it does |
 |---|---|---|
-| `POST` | `/api/ask` | `{"question": "..."}` → respuesta por tramos con sus citas, artículos usados, tiempos y tokens |
-| `GET` | `/api/search?q=...&mode=dense\|keyword\|hybrid\|rerank` | Solo recuperación, para ver por qué una pregunta trae lo que trae |
-| `GET` | `/api/health` | Modelo indexado, proveedor y modelo de generación |
+| `POST` | `/api/ask` | `{"question": "..."}` → answer in spans with their citations, articles used, timings and tokens |
+| `GET` | `/api/search?q=...&mode=dense\|keyword\|hybrid\|rerank` | Retrieval only, to see why a question brings back what it does |
+| `GET` | `/api/health` | Indexed model, provider and generation model |
 | `GET` | `/docs` | OpenAPI (FastAPI) |
 
 ### Tests
 
 ```bash
-uv run pytest        # parser, troceo, fusión, referencias, generación con Claude y con modelos locales
+uv run pytest        # parser, chunking, fusion, references, generation with Claude and local models
 uv run ruff check src tests
 ```
 
-Los tests no necesitan base de datos, modelos ni clave. La generación se prueba con servidores HTTP simulados:
+The tests need no database, models or key. Generation is tested against mocked HTTP servers:
 
-- **Claude:** pasando por el SDK real.
-- **Modelo compatible con OpenAI:** comprobando la petición, la lectura de etiquetas, el descarte de citas inventadas y los errores (servidor caído o sin memoria).
+- **Claude:** through the real SDK.
+- **OpenAI-compatible model:** checking the request, tag parsing, dropping of invented citations, and errors (server down or out of memory).
 
-## Limitaciones
+## Limitations
 
-- **No es asesoramiento jurídico.** Solo cubre el RGPD y la LOPDGDD: ni guías de la AEPD, ni jurisprudencia, ni otras normas.
-- **Texto del RGPD:** es el publicado en el DOUE en 2016. El BOE no aplica sobre él las correcciones de errores de 2018 y 2021, que cambian la redacción de algunos apartados en español.
-- **La respuesta se evalúa solo en parte.** `eval-answers` mide si se cita y si se cita lo correcto, no si cada frase dice lo mismo que el apartado citado. El siguiente paso sería un evaluador que compruebe cada afirmación contra su cita.
+- **Not legal advice.** It only covers the GDPR and the LOPDGDD: no guidance from the AEPD (the Spanish data protection authority), no case law, no other laws.
+- **GDPR text:** it's the version published in the OJEU in 2016. The BOE doesn't apply the 2018 and 2021 corrigenda to it, which change the wording of some paragraphs in Spanish.
+- **The answer is only partly evaluated.** `eval-answers` measures whether it cites and whether it cites the right thing, not whether each sentence says the same as the cited paragraph. The next step would be a judge that checks each claim against its citation.
 
-## Licencia
+## License
 
-- **Código:** MIT.
-- **Textos legales:** proceden del BOE, que permite su reutilización citando la fuente. Las normas no están sujetas a derechos de autor (art. 13 de la Ley de Propiedad Intelectual).
+- **Code:** MIT.
+- **Legal texts:** from the BOE, which allows reuse with attribution. Laws are not subject to copyright (art. 13 of the Spanish Intellectual Property Act).

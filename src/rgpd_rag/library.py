@@ -1,8 +1,8 @@
-"""Las dos herramientas sobre el corpus: buscar artículos y leerlos.
+"""The two tools over the corpus: search articles and read them.
 
-Las usan el agente (`agent.py`) y el servidor MCP (`mcp_server.py`), así que devuelven texto
-pensado para un modelo: `buscar` solo ids y títulos (para no llenar el contexto) y `leer` el
-texto completo con una etiqueta por apartado, que es lo que luego se cita.
+They are used by the agent (`agent.py`) and the MCP server (`mcp_server.py`), so they return
+text meant for a model: `buscar` (search) only ids and titles (to keep the context small) and
+`leer` (read) the full text with a tag per paragraph, which is what gets cited.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ _TAG_SUFFIX = re.compile(r"\.\d+$")  # RGPD-art-6.1 → RGPD-art-6
 
 
 def normalize_id(ref: str) -> str:
-    """Convierte «RGPD art. 6», «artículo 53 bis LOPDGDD» o «[RGPD-art-6.1]» en un id."""
+    """Turns "RGPD art. 6", "artículo 53 bis LOPDGDD" or "[RGPD-art-6.1]" into an id."""
     text = ref.strip().strip("[]`'\" ")
     if _ID.fullmatch(_TAG_SUFFIX.sub("", text)):
         return _TAG_SUFFIX.sub("", text)
@@ -40,10 +40,10 @@ def normalize_id(ref: str) -> str:
 
 
 class Library:
-    """Búsqueda y lectura sobre la base de datos.
+    """Search and read over the database.
 
-    `exclude` oculta artículos a propósito: la evaluación lo usa para simular que la búsqueda
-    no los encuentra y comprobar que el agente no se conforma con otros.
+    `exclude` hides articles on purpose: the evaluation uses it to simulate the search not
+    finding them and to check that the agent doesn't settle for others.
     """
 
     def __init__(self, retriever: Retriever, mode: str = "dense", exclude: Iterable[str] = ()):
@@ -56,7 +56,7 @@ class Library:
         return [a for a in articles if a.id not in self.exclude][:k]
 
     def read(self, refs: Iterable[str]) -> tuple[list[Article], list[str]]:
-        """Devuelve los artículos encontrados y las referencias que no corresponden a ninguno."""
+        """Returns the articles found and the references that don't match any."""
         pairs = list(dict.fromkeys((ref, normalize_id(ref)) for ref in refs))
         wanted = [i for _, i in pairs if i not in self.exclude]
         found = db.get_articles(self.retriever.conn, list(dict.fromkeys(wanted)))

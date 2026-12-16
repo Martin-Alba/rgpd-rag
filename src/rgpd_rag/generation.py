@@ -1,10 +1,9 @@
-"""Generación de la respuesta con Claude, citando el apartado exacto.
+"""Answer generation with Claude, citing the exact paragraph.
 
-Cada artículo recuperado se envía como un bloque `search_result` con un bloque de texto por
-apartado. Con las citas activadas, Claude devuelve la respuesta en tramos de texto y cada
-tramo indica qué apartados lo respaldan (`search_result_location`). La cita la construye la
-API a partir de los bloques enviados: el modelo no puede inventarse un artículo que no estaba
-en el contexto.
+Each retrieved article is sent as a `search_result` block with one text block per paragraph.
+With citations enabled, Claude returns the answer as text spans, and each span says which
+paragraphs back it (`search_result_location`). The API builds the citation from the blocks it
+was sent: the model cannot make up an article that wasn't in the context.
 """
 
 from __future__ import annotations
@@ -28,8 +27,8 @@ conocimiento propio ni con otras normas.
 - Escribe en español claro, para alguien que no es jurista, y ve al grano. La interfaz ya \
 avisa de que esto no es asesoramiento jurídico; no lo repitas."""
 
-# Fallbacks del lado del servidor: si un clasificador de seguridad rechaza la petición,
-# la API la repite con el modelo alternativo que recomienda Anthropic, en la misma llamada.
+# Server-side fallbacks: if a safety classifier refuses the request, the API retries it
+# with the fallback model Anthropic recommends, within the same call.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
@@ -55,11 +54,11 @@ class Answer:
     refused: bool = False
     input_tokens: int = 0
     output_tokens: int = 0
-    # Citas que el modelo escribió pero no corresponden a ningún apartado enviado. Con Claude
-    # siempre está vacía (las citas las construye la API); con modelos locales se descartan aquí.
+    # Citations the model wrote that don't match any paragraph sent. Always empty with Claude
+    # (the API builds the citations); with local models they are discarded here.
     invalid_citations: list[str] = field(default_factory=list)
-    # La comprobación previa (coverage.py) concluyó que los artículos no bastan: no se generó
-    # respuesta y `missing` explica qué falta.
+    # The pre-check (coverage.py) found the articles aren't enough: no answer was generated
+    # and `missing` explains what is missing.
     insufficient: bool = False
     missing: str = ""
 
@@ -132,7 +131,7 @@ def parse_response(response) -> Answer:
 
 
 class GenerationError(RuntimeError):
-    """Fallo al generar la respuesta, con el código HTTP que debe devolver la API."""
+    """Failure while generating the answer, with the HTTP status the API should return."""
 
     def __init__(self, message: str, status_code: int = 502):
         super().__init__(message)
@@ -140,7 +139,7 @@ class GenerationError(RuntimeError):
 
 
 class MissingCredentials(GenerationError):
-    """No hay clave de la API de Claude configurada."""
+    """No Claude API key is configured."""
 
     def __init__(self, message: str):
         super().__init__(message, 503)
@@ -152,7 +151,7 @@ def answer_question(
     try:
         response = client.beta.messages.create(**build_request(model, question, articles))
     except TypeError as e:
-        # Sin ANTHROPIC_API_KEY, el SDK falla al montar las cabeceras con un TypeError.
+        # Without ANTHROPIC_API_KEY, the SDK fails with a TypeError while building headers.
         if "authentication" in str(e).lower():
             raise MissingCredentials(
                 "Falta la clave de la API de Claude: define ANTHROPIC_API_KEY (ver .env.example)."
@@ -163,7 +162,7 @@ def answer_question(
 
 @contextmanager
 def claude_errors() -> Iterator[None]:
-    """Traduce los errores del SDK de Anthropic a `GenerationError`."""
+    """Translates Anthropic SDK errors into `GenerationError`."""
     try:
         yield
     except TypeError as e:
@@ -187,7 +186,7 @@ def claude_errors() -> Iterator[None]:
 
 
 class ClaudeGenerator:
-    """Genera con la API de Claude."""
+    """Generates with the Claude API."""
 
     def __init__(self, model: str, client: anthropic.Anthropic | None = None):
         self.model = model
@@ -198,7 +197,7 @@ class ClaudeGenerator:
             return answer_question(self.client, self.model, question, articles)
 
     def check(self, question: str, articles: list[Article]) -> str:
-        """Pregunta si los artículos bastan (ver coverage.py). Devuelve el texto tal cual."""
+        """Asks whether the articles are enough (see coverage.py). Returns the raw text."""
         from .context import build_context
         from .coverage import CHECK_INSTRUCTION
 
@@ -223,7 +222,7 @@ class ClaudeGenerator:
 
 
 class ClaudeAgentSession:
-    """Conversación con herramientas en formato de Claude (`tool_use` y `tool_result`)."""
+    """Tool-use conversation in Claude's format (`tool_use` and `tool_result`)."""
 
     def __init__(self, gen: ClaudeGenerator, system: str, user: str, tools: list[dict]):
         self.gen = gen

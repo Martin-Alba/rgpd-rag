@@ -78,7 +78,7 @@ def test_missing_api_key_becomes_a_clear_error(monkeypatch):
 
 
 def test_full_round_trip_through_the_sdk_with_a_mocked_api():
-    """Pasa por el SDK real: serializa la petición y valida la respuesta con sus modelos."""
+    """Goes through the real SDK: it serializes the request and validates the response."""
     import json
 
     import anthropic
@@ -131,7 +131,7 @@ def test_full_round_trip_through_the_sdk_with_a_mocked_api():
     assert FALLBACK_BETA in seen["headers"]["anthropic-beta"]
     assert body["fallbacks"] == "default"
     assert body["messages"][0]["content"][0]["type"] == "search_result"
-    assert "betas" not in body  # va en la cabecera, no en el cuerpo
+    assert "betas" not in body  # sent as a header, not in the body
     assert answer.text == "Debe notificarse en 72 horas."
     assert answer.cited_ids == ["RGPD-art-33"]
     assert answer.input_tokens == 321

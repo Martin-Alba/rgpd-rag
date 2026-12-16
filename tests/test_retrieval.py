@@ -10,7 +10,7 @@ def test_dedupe_keeps_first_position():
 
 def test_rrf_rewards_documents_found_by_both_searches():
     fused = rrf([["a", "b"], ["b", "c"]])
-    assert fused == ["b", "a", "c"]  # b aparece en las dos listas; a y c solo en una
+    assert fused == ["b", "a", "c"]  # b is in both lists; a and c in only one
 
 
 def test_best_per_article_uses_the_best_chunk():

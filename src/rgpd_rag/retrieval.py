@@ -1,17 +1,17 @@
-"""Recuperación de artículos: por palabras, semántica, híbrida, con reranker y por referencia.
+"""Article retrieval: keyword, semantic, hybrid, with a reranker, and by reference.
 
-- **Por palabras** acierta con términos exactos que el modelo de embeddings diluye
+- **Keyword** gets exact terms right that the embedding model dilutes
   ("72 horas", "videovigilancia", "Lista Robinson").
-- **Semántica** encuentra artículos que dicen lo mismo con otras palabras
-  ("nos han hackeado" → notificación de una violación de la seguridad).
-- **Híbrida** fusiona las dos con Reciprocal Rank Fusion: solo usa posiciones, así que no hace
-  falta calibrar una puntuación contra la otra.
-- **Reranker**: junta los candidatos de los dos buscadores y los reordena con un
-  cross-encoder (ver reranking.py).
-- **Referencia explícita**: si la pregunta nombra "el artículo 9 del RGPD", ese artículo se
-  busca por metadatos y va primero. Un vector no distingue bien el 9 del 19.
+- **Semantic** finds articles that say the same thing in other words
+  ("nos han hackeado" → notification of a personal data breach).
+- **Hybrid** merges both with Reciprocal Rank Fusion: it only uses positions, so there is no
+  need to calibrate one score against the other.
+- **Reranker**: pools the candidates from both retrievers and reorders them with a
+  cross-encoder (see reranking.py).
+- **Explicit reference**: if the question names "el artículo 9 del RGPD", that article is
+  looked up by metadata and goes first. A vector can't tell 9 from 19 reliably.
 
-Los buscadores devuelven fragmentos; un artículo hereda la posición de su mejor fragmento.
+Retrievers return chunks; an article inherits the position of its best chunk.
 """
 
 from __future__ import annotations
@@ -31,17 +31,17 @@ from .sources import Article
 
 Mode = Literal["keyword", "dense", "hybrid", "rerank"]
 RRF_K = 60
-CANDIDATES = 40  # fragmentos que se piden a cada buscador
-RERANK_CANDIDATES = 20  # de cada buscador, para el cross-encoder
+CANDIDATES = 40  # chunks requested from each retriever
+RERANK_CANDIDATES = 20  # from each retriever, for the cross-encoder
 
 
 def dedupe(ids: Iterable[str]) -> list[str]:
-    """Quita repetidos conservando la primera aparición."""
+    """Removes duplicates, keeping the first occurrence."""
     return list(dict.fromkeys(ids))
 
 
 def rrf(rankings: list[list[str]], k: int = RRF_K) -> list[str]:
-    """Reciprocal Rank Fusion: score(d) = Σ 1 / (k + posición de d) en cada ranking."""
+    """Reciprocal Rank Fusion: score(d) = Σ 1 / (k + position of d) in each ranking."""
     scores: dict[str, float] = {}
     for ranking in rankings:
         for position, doc in enumerate(ranking, start=1):
@@ -50,7 +50,7 @@ def rrf(rankings: list[list[str]], k: int = RRF_K) -> list[str]:
 
 
 def best_per_article(hits: list[db.Hit], scores: list[float]) -> list[str]:
-    """Ordena artículos por la mejor puntuación de cualquiera de sus fragmentos."""
+    """Sorts articles by the best score of any of their chunks."""
     best: dict[str, float] = {}
     for hit, score in zip(hits, scores, strict=True):
         best[hit.article_id] = max(score, best.get(hit.article_id, float("-inf")))
@@ -69,7 +69,7 @@ _LAWS = {
 
 
 def referenced_ids(question: str) -> list[str]:
-    """Ids de artículos o considerandos citados de forma explícita en la pregunta."""
+    """Ids of articles or recitals the question cites explicitly."""
     laws_at = sorted((m.start(), law) for law, rx in _LAWS.items() for m in rx.finditer(question))
     ids: list[str] = []
     for m in _ART.finditer(question):
@@ -84,7 +84,7 @@ def referenced_ids(question: str) -> list[str]:
 
 @dataclass
 class RetrievalResult:
-    ranking: list[str]  # ids de artículo, del más al menos relevante
+    ranking: list[str]  # article ids, from most to least relevant
     articles: list[Article] = field(default_factory=list)
     referenced: list[str] = field(default_factory=list)
     dense: list[str] = field(default_factory=list)
@@ -103,7 +103,7 @@ class Retriever:
     def rank(
         self, question: str, mode: Mode = "dense", use_references: bool = True
     ) -> RetrievalResult:
-        """Ordena artículos sin cargarlos (lo usa también la evaluación)."""
+        """Ranks articles without loading them (also used by the evaluation)."""
         if mode == "rerank" and self.reranker is None:
             mode = "hybrid"
         timings: dict[str, float] = {}

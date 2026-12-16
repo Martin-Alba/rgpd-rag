@@ -1,4 +1,4 @@
-"""API HTTP (FastAPI) y la interfaz web mínima."""
+"""HTTP API (FastAPI) and the minimal web UI."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ STATIC = Path(__file__).parent / "static"
 
 app = FastAPI(
     title="RGPD RAG",
-    description="Preguntas sobre el RGPD y la LOPDGDD con cita del artículo exacto.",
+    description="Questions about the GDPR and Spain's LOPDGDD, citing the exact article.",
     version="0.1.0",
 )
 
@@ -91,7 +91,7 @@ def search(
     k: int = Query(default=6, ge=1, le=20),
     mode: Literal["keyword", "dense", "hybrid", "rerank"] | None = None,
 ) -> dict:
-    """Solo recuperación, sin LLM: sirve para ver por qué una pregunta trae lo que trae."""
+    """Retrieval only, no LLM: shows why a question returns what it returns."""
     with db.connect(get_settings().database_url) as conn:
         result = _retriever(conn).retrieve(q, k, mode or get_settings().retrieval_mode)
     return {
