@@ -32,7 +32,7 @@ jobs:
           echo "$line" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector
-          sudo pg_ctlcluster 16 main start || true  # the runner may already have it running
+          sudo pg_createcluster 16 main --start  # apt doesn't auto-create the cluster here
           sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE USER test WITH PASSWORD 'test' SUPERUSER"
           sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE test OWNER test"
           for _ in $(seq 1 30); do pg_isready -h localhost -U test && exit 0; sleep 1; done
