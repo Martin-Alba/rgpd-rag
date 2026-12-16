@@ -12,20 +12,6 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # A real PostgreSQL with pgvector for tests/test_db.py (the other tests need no database).
-    services:
-      postgres:
-        image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
-        env:
-          POSTGRES_USER: test
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U test"
-          --health-interval 2s
-          --health-retries 20
     env:
       TEST_DATABASE_URL: postgresql://test:test@localhost:5432/test
     steps:
@@ -33,6 +19,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A real PostgreSQL with pgvector for tests/test_db.py (the other tests need no database).
+      # Started here, not as a service container, so the image pull can be retried: Docker Hub
+      # rate-limits anonymous pulls from shared runner IPs, which fails the pull about once a day.
+      - name: Start PostgreSQL (pgvector)
+        run: |
+          image='pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061'
+          for attempt in 1 2 3 4 5; do
+            docker pull "$image" && break
+            echo "pull failed (attempt $attempt), retrying in 20 s"; sleep 20
+          done
+          docker run -d --name pg -p 5432:5432 \
+            -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=test "$image"
+          for _ in $(seq 1 30); do docker exec pg pg_isready -U test -q && exit 0; sleep 2; done
+          echo "PostgreSQL did not become ready"; docker logs pg; exit 1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
