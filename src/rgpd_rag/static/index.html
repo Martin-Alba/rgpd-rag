@@ -28,7 +28,9 @@
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  /* The page fills the window, so the footer can sit at its bottom when the content is short. */
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased;
+         min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
   a { color: var(--accent); }
 
   /* Header band */
@@ -44,15 +46,25 @@
   .switch:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 
   /* Page: full width; answer and sources side by side on wide screens */
-  .page { padding: 36px var(--gutter) 96px; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 500px); gap: 48px; }
+  .page { flex: 1; padding: 36px var(--gutter) 28px; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 500px); gap: 48px; }
   h1 { font: 700 30px/1.2 var(--sans); margin: 0 0 6px; letter-spacing: -.01em; }
   .intro { color: var(--muted); margin: 0 0 28px; font-size: 16px; }
   label { display: block; font-weight: 600; font-size: 15px; margin-bottom: 6px; }
-  .field { display: flex; gap: 12px; align-items: stretch; }
-  textarea { flex: 1; font: 400 18px/1.45 var(--sans); color: var(--ink); background: var(--bg); border: 2px solid var(--ink);
-             padding: 11px 14px; resize: none; field-sizing: content; min-height: 52px; border-radius: 0; }
-  textarea:focus { outline: 3px solid var(--focus); outline-offset: 0; }
-  button.primary { font: 600 16px var(--sans); background: var(--accent); color: var(--bg); border: 0; padding: 0 26px; cursor: pointer; }
+  /* The button goes under the field, on the left, as in a formal form; it moves down with the
+     field as the question grows. On a phone it spans the width (see the media query below). */
+  .field { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+  textarea { width: 100%; font: 400 18px/1.45 var(--sans); color: var(--ink); background: var(--bg); border: 2px solid var(--ink);
+             padding: 11px 14px; resize: none; height: 52px; min-height: 52px; border-radius: 0;
+             transition: height .18s ease-out;  /* grows and shrinks smoothly; set by fitQuestion() */
+             /* Grows with the question up to 14 lines (+ padding and border), then scrolls inside. */
+             max-height: calc(14 * 1.45em + 26px); max-height: calc(14lh + 26px); overflow-y: auto; }
+  /* The placeholder suggests a question and changes every few seconds (fades out, swaps, fades in). */
+  textarea::placeholder { color: var(--muted); opacity: 1; transition: opacity .3s ease; }
+  textarea.swap::placeholder { opacity: 0; }
+  @media (prefers-reduced-motion: reduce) { textarea::placeholder { transition: none; } }
+  /* While typing: a slightly thicker border in the accent colour instead of an outline. */
+  textarea:focus { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  button.primary { font: 600 16px var(--sans); background: var(--accent); color: var(--bg); border: 0; padding: 0 26px; height: 52px; flex: none; cursor: pointer; }
   button.primary:disabled { opacity: .45; cursor: default; }
   button.primary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   .examples { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
@@ -112,7 +124,15 @@
   .article .boe { font-size: 14px; }
   .close-narrow { display: none; float: right; }
 
-  footer { margin-top: 56px; border-top: 1px solid var(--line); padding-top: 12px; font-size: 13px; color: var(--muted); max-width: 78ch; }
+  main { display: flex; flex-direction: column; min-width: 0; }
+  /* Before the first question, the empty progress and answer blocks take no room, so a long
+     question still leaves the footer in view. */
+  #answer:not(:empty) { margin-bottom: 56px; }
+  #answer:empty { margin-top: 0; }
+  #progress:empty { margin-top: 0; min-height: 0; }
+  form { margin-bottom: 24px; }
+  /* Always at the bottom: of the window when the content is short, after the answer when it's long. */
+  footer { margin-top: auto; border-top: 1px solid var(--line); padding-top: 12px; font-size: 13px; color: var(--muted); max-width: 78ch; }
 
   @media (max-width: 1100px) {
     .page { grid-template-columns: minmax(0, 1fr); }
@@ -124,7 +144,7 @@
     .article-head { padding-top: 16px; }
     .close-narrow { display: inline; }
   }
-  @media (max-width: 640px) { .field { flex-direction: column; } button.primary { padding: 12px; } .band .src { display: none; } }
+  @media (max-width: 640px) { .field { flex-direction: column; align-items: stretch; } .band .src { display: none; } }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -140,7 +160,8 @@
     <p class="intro">Escriba su pregunta. La respuesta cita el apartado exacto de la norma en que se basa.</p>
     <form id="form">
       <label for="q">Pregunta</label>
-      <div class="field"><textarea id="q" rows="1" maxlength="500" required></textarea><button class="primary" id="go">Consultar</button></div>
+      <div class="field"><textarea id="q" rows="1" maxlength="500" required autocomplete="off"
+                placeholder="¿Puedo poner cámaras de vigilancia en mi tienda?"></textarea><button class="primary" id="go">Consultar</button></div>
       <p class="examples" id="examples"></p>
     </form>
     <div id="progress"></div>
@@ -184,7 +205,44 @@ const EXAMPLES = [
   "¿Con qué edad puede un menor dar su consentimiento en España?",
 ];
 $("examples").innerHTML = "Por ejemplo: " + EXAMPLES.map((q, i) => `<button type="button" data-i="${i}">${esc(q)}</button>`).join(" · ");
-$("examples").querySelectorAll("button").forEach((b) => b.onclick = () => { $("q").value = EXAMPLES[+b.dataset.i]; ask(); });
+$("examples").querySelectorAll("button").forEach((b) => b.onclick = () => { $("q").value = EXAMPLES[+b.dataset.i]; fitQuestion(); ask(); });
+
+// The field's height follows its text, animated (CSS transition on height). To animate it the
+// new height has to be an explicit number: measure the text at height auto, put the old height
+// back, then set the new one. The CSS max-height (14 lines) still caps it.
+function fitQuestion() {
+  const q = $("q"), cs = getComputedStyle(q);
+  const from = q.offsetHeight;
+  q.style.transition = "none"; q.style.height = "auto";
+  const border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+  const to = Math.min(q.scrollHeight + border, parseFloat(cs.maxHeight) || Infinity);
+  q.style.height = from + "px";
+  void q.offsetHeight;  // apply the old height before re-enabling the transition
+  q.style.transition = ""; q.style.height = to + "px";
+}
+$("q").addEventListener("input", fitQuestion);
+window.addEventListener("resize", fitQuestion);  // a narrower field wraps into more lines
+
+// The field starts empty; its placeholder suggests a different question every few seconds.
+// It holds still while the field has focus, so it doesn't move while the user is about to type.
+const SUGGESTIONS = [
+  "¿Puedo poner cámaras de vigilancia en mi tienda?",
+  "¿Cuánto tiempo tiene una empresa para responder si pido mis datos?",
+  "¿Puedo pedir que una web borre mis datos?",
+  "¿Mi empresa necesita un delegado de protección de datos?",
+  "¿Pueden publicar mi foto en la web de la empresa sin preguntarme?",
+];
+let suggestion = 0;
+setInterval(() => {
+  const q = $("q");
+  if (q.value || document.activeElement === q || document.hidden) return;
+  q.classList.add("swap");
+  setTimeout(() => {
+    suggestion = (suggestion + 1) % SUGGESTIONS.length;
+    q.placeholder = SUGGESTIONS[suggestion];
+    q.classList.remove("swap");
+  }, 300);
+}, 4000);
 
 // ------------------------------------------------------------------ progress
 // The pipeline's stages, as the user sees them: three phases, a sentence each.
