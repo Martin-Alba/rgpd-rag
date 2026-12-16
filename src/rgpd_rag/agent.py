@@ -26,6 +26,14 @@ MAX_CHOSEN = 6
 # whatever exceeds their context (Ollama: 16,384 tokens with Gemma): without this cap, the
 # model would lose the start of the conversation without anyone noticing.
 MAX_READ_CHARS = 24_000
+# Stop when the agent goes round in circles: after PATIENCE steps in a row that bring nothing
+# new (a search with no new article in its top NEW_IN_TOP results, or a read that adds no text).
+# Without this, with the expected articles hidden, it ran out of all 6 steps in 19 of 24
+# investigations, mostly rephrasing the same search or re-reading an article that wasn't found.
+# Simulated on five recorded runs before choosing it: it never fired on the ones the agent
+# solved in the normal context, and it stopped about half of the hidden-article ones early.
+NEW_IN_TOP = 3
+PATIENCE = 2
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -161,6 +169,8 @@ class _State:
     read: dict[str, Article] = field(default_factory=dict)
     searched: set[str] = field(default_factory=set)
     chars: int = 0  # text read, to stay within `max_read_chars`
+    seen: set[str] = field(default_factory=set)  # ids already shown in any search result
+    idle: int = 0  # steps in a row that brought nothing new
 
 
 def first_message(question: str, initial: list[Article], hint: str) -> str:
@@ -180,22 +190,25 @@ class Researcher:
         llm: AgentLLM,
         max_steps: int = 6,
         max_read_chars: int = MAX_READ_CHARS,
+        patience: int = PATIENCE,
     ):
         self.library = library
         self.llm = llm
         self.max_steps = max_steps
         self.max_read_chars = max_read_chars
+        self.patience = patience
 
     def research(self, question: str, initial: list[Article], hint: str = "") -> Research:
         t = time.perf_counter()
         session = self.llm.agent_session(
             SYSTEM_PROMPT, first_message(question, initial, hint), TOOLS
         )
-        state = _State()
+        state = _State(seen={a.id for a in initial})
         read = state.read
         steps: list[Step] = []
         result: Research | None = None
         nudged = False
+        stuck = False
 
         for turn in range(self.max_steps):
             _, calls = session.next()
@@ -213,7 +226,10 @@ class Researcher:
                 output, summary = self._run(call, state)
                 steps.append(Step(call.name, call.args, summary))
                 outputs.append((call, output))
-            if result:
+                if state.idle >= self.patience:
+                    stuck = True
+                    break
+            if result or stuck:
                 break
             left = self.max_steps - turn - 1
             note = (
@@ -224,7 +240,14 @@ class Researcher:
             outputs[-1] = (outputs[-1][0], outputs[-1][1] + note)
             session.add_results(outputs)
 
-        if result is None:
+        if result is None and stuck:
+            steps.append(Step("terminar", {}, "sin terminar: no encontraba nada nuevo"))
+            result = Research(
+                [],
+                missing="el agente no encontró la regla: sus últimas búsquedas y lecturas no "
+                "aportaban nada nuevo",
+            )
+        elif result is None:
             steps.append(Step("terminar", {}, "sin terminar: se agotaron los pasos"))
             result = Research([], missing="el agente no encontró la regla en los pasos que tenía")
         result.steps = steps
@@ -238,9 +261,11 @@ class Researcher:
         if call.name == "buscar":
             query = str(call.args.get("consulta", "")).strip()
             if not query:
+                state.idle += 1
                 return "Falta la consulta.", "consulta vacía"
             # Small models sometimes repeat the same search in a loop.
             if query.lower() in searched:
+                state.idle += 1
                 return (
                     "Ya hiciste esta búsqueda. Prueba con otros términos, lee un artículo "
                     "concreto o llama a `terminar`.",
@@ -248,7 +273,18 @@ class Researcher:
                 )
             searched.add(query.lower())
             found = self.library.search(query)
-            return format_search(found, read), ", ".join(a.id for a in found) or "nada"
+            new = any(a.id not in state.seen for a in found[:NEW_IN_TOP])
+            state.seen.update(a.id for a in found)
+            output = format_search(found, read)
+            if new:
+                state.idle = 0
+            else:
+                state.idle += 1
+                output += (
+                    "\n\nNinguno de los primeros resultados es nuevo. Si la regla no aparece, "
+                    "llama a `terminar` con la regla vacía."
+                )
+            return output, ", ".join(a.id for a in found) or "nada"
         if call.name == "leer":
             refs = call.args.get("ids") or []
             refs = [refs] if isinstance(refs, str) else [str(r) for r in refs]
@@ -263,6 +299,7 @@ class Researcher:
                 fits.append(a)
                 state.chars += size
             read.update({a.id: a for a in fits})
+            state.idle = 0 if fits else state.idle + 1
 
             parts = [format_read(fits, missing)] if fits or missing else []
             if again:  # don't repeat text that is already in the conversation
@@ -278,6 +315,7 @@ class Researcher:
             summary += f" (no encontrados: {', '.join(missing)})" if missing else ""
             summary += f" (límite de lectura: {', '.join(a.id for a in over)})" if over else ""
             return "\n\n".join(parts), summary
+        state.idle += 1
         return f"Herramienta desconocida: {call.name}.", f"desconocida: {call.name}"
 
     def _finish(self, args: dict, read: dict[str, Article], steps: list[Step]) -> Research:

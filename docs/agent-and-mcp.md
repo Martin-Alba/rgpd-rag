@@ -47,6 +47,10 @@ The tools and their arguments are named in Spanish (`buscar` = search, `leer` = 
   - Local servers **silently** truncate whatever exceeds their context (Ollama: 16,384 tokens with Gemma). The model would lose the start of the conversation, including the question, without anyone noticing.
   - Once the limit is reached, `leer` adds no more text and asks the model to choose among what it has read.
   - Reading an article again doesn't repeat its text: the result says it's already further up.
+- **It stops when it goes round in circles.** After two steps in a row that bring nothing new, the investigation ends as "not found". A search counts as nothing new when none of its top 3 results had been seen before; a read, when it adds no text.
+  - Why: with the expected articles hidden, it used to spend all 6 steps in 19 of 24 investigations, mostly rephrasing the same search or asking again for an article that wasn't found.
+  - How the rule was chosen: it was simulated on five recorded runs before writing it. It never fired on the cases the agent solved in the normal context.
+  - The search result also tells the model when nothing new came up, so it can give up on its own with `terminar`.
 - **Every step is logged** (tool, arguments, summarized result). It's shown in the web UI and in the eval reports, so you can see why the agent ended up where it did.
 
 ## MCP server
@@ -91,19 +95,19 @@ claude mcp add rgpd -- uv --directory /path/to/rgpd-rag run rgpd-rag mcp
 
 ## Results
 
-`gemma4:12b-mlx` on Ollama, Mac M4 Pro, 24 GB, 32 questions. The five runs of 16/12/2026 (after the label review in the README) use the same code and the same initial retrieval.
+`gemma4:12b-mlx` on Ollama, Mac M4 Pro, 24 GB, 32 questions, 16/12/2026, with the current code (after the label review in the README and the early stop above). The no-check column comes from the same day's previous run; the last changes don't touch that path.
 
 ### Normal context
 
 | | No check | Check | Check + agent |
 |---|---|---|---|
-| Article retrieved (28): cites it | 28 | 28 | 28 |
-| Article retrieved (28): "not enough" by mistake | 0 | 0 | 0 |
+| Article retrieved (28): cites it | 28 | 27 | 28 |
+| Article retrieved (28): "not enough" by mistake | 0 | 1 | 0 |
 | Not retrieved (4): **recovers it** and cites it | 0 | 0 | **3** |
 | Not retrieved (4): warns | 0 | 3 | 0 |
 | Not retrieved (4): answers without it | 4 | 1 | **1** |
-| Invented citations (dropped) | 0 of 278 | 0 of 270 | 0 of 313 |
-| Time per answer, median / max | 16 s / 30 s | 26 s / 59 s | 29 s / 61 s |
+| Invented citations (dropped) | 0 of 278 | 0 of 260 | 0 of 318 |
+| Time per answer, median / max | 16 s / 30 s | 24 s / 60 s | 29 s / 60 s |
 
 What the agent did in the 3 recovered cases (`eval/answers-gemma4-12b-mlx.md`):
 
@@ -115,34 +119,36 @@ What the agent did in the 3 recovered cases (`eval/answers-gemma4-12b-mlx.md`):
 
 The failing case («¿hay que conservar los datos que se borran?», "do deleted data have to be kept?") never reaches the agent. The pre-check accepts LOPDGDD art. 33, which regulates blocking for the processor, not for the controller (art. 32). It's a confusion between neighbouring articles that the verdict doesn't catch.
 
+The one false alarm (check only) is the CCTV-at-work question: art. 89 was in the context and the check said no rule was there. The check prompt didn't change; with the agent on, the same question was answered correctly.
+
 ### With the expected articles hidden (`--without-expected`)
 
 Here the right outcome is to warn, because the article that answers is out of reach of both retrieval and the agent.
 
 | | Check | Check + agent |
 |---|---|---|
-| Warns | **23 of 32** | 22 of 32 |
-| Answers without the expected article | 9 | 10 (8 via the check, 2 via the agent) |
-| Invented citations | 0 of 89 | 0 of 102 |
-| Time per answer, median | 13 s | 27 s |
+| Warns | **25 of 32** | 21 of 32 |
+| Answers without the expected article | 7 | 11 (8 via the check, 3 via the agent) |
+| Invented citations | 0 of 60 | 0 of 103 |
+| Time per answer, median | 13 s | 21 s |
 
-Manual review of the 2 where the agent accepted a different rule:
+Manual review of the 3 where the agent accepted a different rule:
 
 - **Digital disconnection** (art. 88 hidden): it chose the 13th final provision, which adds the right to digital disconnection to the Workers' Statute. **Correct**, though not the expected one.
-- **GPS tracking of a work van** (art. 90 hidden): it also chose the 13th final provision, which mentions privacy against geolocation only in general terms. The answer says openly that the text doesn't settle whether the tracking is allowed. It doesn't mislead.
+- **GPS tracking of a work van** (art. 90 hidden) and **how long to keep CCTV recordings** (art. 22 hidden): the answers say openly that the text doesn't settle the question. They don't mislead.
 
-In the two earlier runs the agent accepted a different rule in 4 questions each time. Once, it misled: the health data question answered with art. 6, without the special-category rules (art. 9 hidden).
+In earlier runs the agent accepted a different rule in 2–4 questions. Once, it misled: the health data question answered with art. 6, without the special-category rules (art. 9 hidden).
 
-The agent rarely gives up on its own: of the 24 investigations with the articles hidden, 19 ended by running out of steps rather than by calling `terminar` with an empty rule (16 in each earlier run). The result is the right one (a warning), but it spends all 6 steps.
+How the 24 investigations ended: 15 stopped because two steps in a row brought nothing new, 2 gave up on their own, 4 used all 6 steps and 3 found a rule. Before the early stop, 19 of 24 used all 6 steps. The agent's median time went from 12 s to 8 s.
 
 ### Reading
 
 - **The agent solves the problem it was built for.** 3 of the 4 real retrieval misses end with the correct answer, cited, with no false alarms. With the check alone, 3 of those 4 warn and 1 misleads.
-- **The cost.** The agent only runs when needed (3 of 32 questions), so the median goes from 26 to 29 s. When it runs, it adds about 12 s.
-- **When the real rule is out of reach, the agent looks for alternatives.** Warnings drop from 23 to 22 of 32 in this run, and from 24 to 19 in each earlier one.
-- **Neighbouring articles still get confused.** With the articles hidden, the check accepts art. 73 ("serious" infringements) for a question about "very serious" ones (art. 72), art. 14 instead of 13, and blocking for the processor instead of for the controller. These pass the check, so the agent never sees them.
-- **With the agent off, a recital-only answer still goes out.** The guard that discards it hands over to the agent; with `AGENT=off` there's nothing to hand over to, so the answer is returned. It happened once with the articles hidden.
-- **With 32 questions and a model that varies between runs,** differences of 1–3 questions aren't conclusive. Across three full runs, the agent recovers the same 3 of 4 misses every time; the other counts move by up to 3 questions, and which answers mislead changes.
+- **The cost.** The agent only runs when needed (3 of 32 questions in the normal context), so the median goes from 24 to 29 s. When it runs, it adds about 8–11 s.
+- **When the real rule is out of reach, the agent looks for alternatives.** Warnings drop from 25 to 21 of 32. Its answers in this run were correct or open about the gap.
+- **Neighbouring articles still get confused.** With the articles hidden, the check accepts art. 78 (when an imposed sanction prescribes) for how long the Agency can sanction a "very serious" infringement (art. 72; in earlier runs, art. 73, "serious" infringements), art. 14 instead of 13, and blocking for the processor instead of for the controller. These pass the check, so the agent never sees them.
+- **With the agent off, a recital-only answer is now a warning.** The guard that discards it used to hand over only to the agent; with `AGENT=off` the answer went out as is. It happened once with the articles hidden.
+- **With 32 questions and a model that varies between runs,** differences of 1–3 questions aren't conclusive. Across all the runs so far, the agent recovers the same 3 of 4 misses every time; the other counts move by up to 3 questions, and which answers mislead changes.
 - **With Claude,** the agent sessions are tested against a mocked API, not with real calls.
 
 ### A note on timings

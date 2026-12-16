@@ -4,7 +4,8 @@
 - If they are not enough and the agent is on (`AGENT=fallback`, the default), the agent looks
   for the rule. If it finds it, the answer uses the articles it chose; if not, the user is warned.
 - With `AGENT=always` the agent always researches (no prior check), to measure it.
-- With `AGENT=off` it behaves as before: check and warning.
+- With `AGENT=off` it behaves as before: check and warning. An answer backed only by recitals
+  is also turned into a warning, since there is no agent to hand it over to.
 """
 
 from __future__ import annotations
@@ -76,11 +77,11 @@ def respond(
         response.coverage = coverage
         if coverage.sufficient:
             answer = timed("generation", generator.answer, question, initial)
-            if agent == "off" or not only_recitals(answer):
+            if not only_recitals(answer):
                 response.answer = answer
                 return response
             # The check said "enough", but the answer relies only on recitals: the rule
-            # wasn't there. Discard it and hand over to the agent.
+            # wasn't there. Discard it and hand over to the agent (or warn, with the agent off).
             response.discarded = answer
             timings["discarded_generation"] = timings.pop("generation")
             coverage = Coverage(False, "la respuesta solo se apoyaba en considerandos")

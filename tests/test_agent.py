@@ -144,10 +144,44 @@ def test_agent_result_without_a_valid_rule_is_insufficient(rule):
 
 
 def test_agent_gives_up_when_it_runs_out_of_steps():
-    llm = LLM(*[[("buscar", {"consulta": "algo"})]] * 3)
+    # Every step brings something new, so only the step limit stops it.
+    llm = LLM(
+        [("buscar", {"consulta": "algo"})],
+        [("buscar", {"consulta": "licitud"})],
+        [("leer", {"ids": ["RGPD-art-6"]})],
+    )
     research = Researcher(FakeLibrary(), llm, max_steps=3).research("¿?", [])
     assert not research.sufficient and "pasos" in research.missing
+    assert research.steps[-1].result == "sin terminar: se agotaron los pasos"
     assert "[Último paso: llama a `terminar`.]" in llm.session.results[-1][0][1]
+
+
+def test_agent_stops_when_two_steps_in_a_row_bring_nothing_new():
+    initial = [CORPUS["RGPD-cons-40"]]
+    llm = LLM(
+        [("buscar", {"consulta": "algo"})],  # only returns RGPD-cons-40, already seen
+        [("leer", {"ids": ["RGPD-art-99"]})],  # doesn't exist: nothing read
+        [("buscar", {"consulta": "otra cosa"})],  # never reached
+    )
+    lib = FakeLibrary()
+    research = Researcher(lib, llm, max_steps=6).research("¿?", initial)
+    assert lib.searches == ["algo"]
+    assert not research.sufficient and "nada nuevo" in research.missing
+    assert research.steps[-1].result == "sin terminar: no encontraba nada nuevo"
+    assert len(research.steps) == 3
+    assert "Ninguno de los primeros resultados es nuevo" in llm.session.results[0][0][1]
+
+
+def test_a_productive_step_resets_the_count():
+    initial = [CORPUS["RGPD-cons-40"]]
+    llm = LLM(
+        [("buscar", {"consulta": "algo"})],  # nothing new
+        [("leer", {"ids": ["RGPD-art-6"]})],  # new text: back to zero
+        [("buscar", {"consulta": "otra cosa"})],  # nothing new again (1 in a row)
+        [("terminar", {"regla": "RGPD-art-6.1", "articulos": ["RGPD-art-6"]})],
+    )
+    research = Researcher(FakeLibrary(), llm, max_steps=6).research("¿?", initial)
+    assert research.sufficient and research.rule == "RGPD-art-6.1"
 
 
 def test_agent_is_nudged_once_when_it_does_not_use_tools():
@@ -220,6 +254,15 @@ def test_pipeline_discards_answers_backed_only_by_recitals_and_runs_the_agent():
     assert gen.answered_with == [["RGPD-cons-40", "RGPD-art-6"], ["RGPD-art-6"]]
     assert r.answer.cited_ids == ["RGPD-art-6"]
     assert {"discarded_generation", "agent", "generation"} <= set(r.timings_ms)
+
+
+def test_with_the_agent_off_a_recital_only_answer_becomes_a_warning():
+    gen = PipelineGen("REGLA: [RGPD-art-6.1]\nSUFICIENTE: sí", [["RGPD-cons-40"]])
+    r = respond("¿licitud sin permiso?", FakeLibrary(), gen, agent="off")
+    assert r.answer.insufficient and r.research is None
+    assert r.discarded is not None and r.discarded.cited_ids == ["RGPD-cons-40"]
+    assert "considerandos" in r.answer.text
+    assert "discarded_generation" in r.timings_ms
 
 
 def test_pipeline_modes():
