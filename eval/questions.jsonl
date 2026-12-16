@@ -7,13 +7,13 @@
 {"question": "¿Cuánto tiempo tiene una empresa para contestarme si le pido mis datos?", "expected": ["RGPD-art-12"]}
 {"question": "¿Puedo exigir que borren toda la información que tienen sobre mí?", "expected": ["RGPD-art-17", "LOPDGDD-art-15"]}
 {"question": "Quiero cambiarme de compañía y llevarme mis datos, ¿me los tienen que dar?", "expected": ["RGPD-art-20", "LOPDGDD-art-17"]}
-{"question": "¿Me pueden denegar un préstamo solo con lo que decida un algoritmo?", "expected": ["RGPD-art-22", "LOPDGDD-art-18"]}
+{"question": "¿Me pueden denegar un préstamo solo con lo que decida un algoritmo?", "expected": ["RGPD-art-22"]}
 {"question": "¿Qué significa pensar en la privacidad desde que se empieza a diseñar un producto?", "expected": ["RGPD-art-25"]}
 {"question": "Subcontrato a un proveedor que va a manejar datos de mis clientes, ¿qué tiene que decir el contrato?", "expected": ["RGPD-art-28", "LOPDGDD-art-33"]}
 {"question": "¿Tengo que llevar un registro de qué datos trato y para qué?", "expected": ["RGPD-art-30", "LOPDGDD-art-31"]}
 {"question": "Nos han hackeado la base de datos de clientes, ¿a quién hay que avisar y en cuánto tiempo?", "expected": ["RGPD-art-33"]}
 {"question": "Tras una fuga de datos, ¿hay que avisar a las personas afectadas?", "expected": ["RGPD-art-34"]}
-{"question": "¿Cuándo hay que analizar los riesgos de un tratamiento antes de ponerlo en marcha?", "expected": ["RGPD-art-35", "LOPDGDD-art-28"]}
+{"question": "¿Cuándo hay que analizar los riesgos de un tratamiento antes de ponerlo en marcha?", "expected": ["RGPD-art-35"]}
 {"question": "¿Qué empresas están obligadas a tener un DPO?", "expected": ["RGPD-art-37", "LOPDGDD-art-34"]}
 {"question": "¿Puedo guardar los datos de mis clientes en servidores de Estados Unidos?", "expected": ["RGPD-art-44", "RGPD-art-45", "RGPD-art-46"]}
 {"question": "¿Cuánto dinero puede costar una multa por incumplir la protección de datos?", "expected": ["RGPD-art-83"]}
