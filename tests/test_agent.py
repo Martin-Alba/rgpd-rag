@@ -88,6 +88,22 @@ class LLM:
         ("considerando 40 del Reglamento", "RGPD-cons-40"),
         ("LOPDGDD-da-17", "LOPDGDD-da-17"),
         ("algo raro", "algo raro"),
+        # Any case, and other kinds of provisions: never a different article.
+        ("rgpd-cons-46", "RGPD-cons-46"),
+        ("LOPDGDD-DA-17", "LOPDGDD-da-17"),
+        ("[LOPDGDD-art-53-bis.2]", "LOPDGDD-art-53-bis"),
+        ("disposición adicional 17 LOPDGDD", "LOPDGDD-da-17"),
+        ("disposición derogatoria única de la LOPDGDD", "LOPDGDD-dd"),
+        ("art.9 RGPD", "RGPD-art-9"),
+        # The law's own number ("3/2018", "2016/679") is not the article.
+        ("Ley Orgánica 3/2018, artículo 7", "LOPDGDD-art-7"),
+        ("Reglamento (UE) 2016/679, artículo 6", "RGPD-art-6"),
+        # Ambiguous: left unchanged, so it shows up as "not found".
+        ("Ley Orgánica 3/2018", "Ley Orgánica 3/2018"),
+        (
+            "disposición adicional decimoséptima LOPDGDD",
+            "disposición adicional decimoséptima LOPDGDD",
+        ),
     ],
 )
 def test_normalize_id(ref, expected):
@@ -423,3 +439,49 @@ def test_reading_stops_at_the_context_budget_and_does_not_repeat_text():
     assert "[RGPD-art-6.1]" not in second  # the text isn't repeated
     assert research.steps[1].result == "nada nuevo (límite de lectura: RGPD-art-4)"
     assert [a.id for a in research.articles] == ["RGPD-art-6"]  # art. 4 not read: not counted
+
+
+def test_terminar_in_the_same_turn_as_an_unproductive_call_still_counts():
+    # One step without anything new, then a turn with another unproductive call and
+    # `terminar`: the early stop must not swallow the rule.
+    llm = LLM(
+        [("leer", {"ids": ["RGPD-art-6"]})],
+        [("leer", {"ids": ["RGPD-art-6"]})],  # already read: nothing new (1)
+        [
+            ("leer", {"ids": ["RGPD-art-6"]}),  # nothing new (2)
+            ("terminar", {"regla": "RGPD-art-6.1", "articulos": ["RGPD-art-6"]}),
+        ],
+    )
+    research = Researcher(FakeLibrary(), llm, max_steps=6).research("¿?", [])
+    assert research.sufficient and research.rule == "RGPD-art-6.1"
+
+
+def test_terminar_runs_after_the_other_calls_of_its_turn():
+    # [terminar, leer X]: X is read first, so a rule in X counts as read.
+    llm = LLM(
+        [
+            ("terminar", {"regla": "RGPD-art-6.1", "articulos": ["RGPD-art-6"]}),
+            ("leer", {"ids": ["RGPD-art-6"]}),
+        ],
+    )
+    research = Researcher(FakeLibrary(), llm).research("¿?", [])
+    assert research.sufficient and [a.id for a in research.articles] == ["RGPD-art-6"]
+
+
+@pytest.mark.parametrize("bad", [6, None, {"x": 1}])
+def test_arguments_of_the_wrong_type_do_not_crash(bad):
+    llm = LLM(
+        [("leer", {"ids": bad})],
+        [("terminar", {"regla": "", "articulos": bad})],
+    )
+    research = Researcher(FakeLibrary(), llm).research("¿?", [])
+    assert not research.sufficient
+
+
+def test_a_single_id_as_a_string_is_one_id_not_characters():
+    llm = LLM(
+        [("leer", {"ids": "RGPD-art-6"})],
+        [("terminar", {"regla": "RGPD-art-6.1", "articulos": "RGPD-art-6"})],
+    )
+    research = Researcher(FakeLibrary(), llm).research("¿?", [])
+    assert [a.id for a in research.articles] == ["RGPD-art-6"]

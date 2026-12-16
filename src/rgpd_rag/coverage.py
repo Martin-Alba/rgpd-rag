@@ -35,9 +35,10 @@ REGLA: la etiqueta del apartado que contiene esa regla, por ejemplo [RGPD-art-6.
 SUFICIENTE: sí o no
 FALTA: qué información necesaria no está en los apartados, en una frase (o «nada»)"""
 
-_VERDICT = re.compile(r"SUFICIENTE\s*:\s*\**\s*(s[ií]|no)\b", re.IGNORECASE)
-_MISSING = re.compile(r"FALTA\s*:\s*\**\s*(.+)", re.IGNORECASE)
-_RULE = re.compile(r"REGLA\s*:\s*(.*)", re.IGNORECASE)
+# Local models often bold the labels ("**SUFICIENTE**: no", "**SUFICIENTE:** no").
+_VERDICT = re.compile(r"SUFICIENTE\**\s*:\s*\**\s*(s[ií]|no)\b", re.IGNORECASE)
+_MISSING = re.compile(r"FALTA\**\s*:\s*\**\s*(.+)", re.IGNORECASE)
+_RULE = re.compile(r"REGLA\**\s*:\s*(.*)", re.IGNORECASE)
 _TAG = re.compile(r"(?:RGPD|LOPDGDD)-[A-Za-z0-9-]+\.\d+")
 
 

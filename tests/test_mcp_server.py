@@ -37,3 +37,26 @@ def test_search_and_read_through_mcp():
     assert "[RGPD-art-6.1] 1. Licitud" in read
     assert "No encontrados: RGPD-art-99" in read
     assert library.searches == ["licitud del tratamiento"]
+
+
+def test_a_lost_database_connection_is_retried_once():
+    import psycopg
+
+    calls = []
+
+    class Flaky(FakeLibrary):
+        def search(self, query, k=6):
+            calls.append(query)
+            if len(calls) == 1:
+                raise psycopg.OperationalError("server closed the connection unexpectedly")
+            return super().search(query, k)
+
+    library = Flaky()
+
+    async def main():
+        async with Client(build_server(lambda: library)) as client:
+            return await client.call_tool("buscar", {"consulta": "licitud"})
+
+    result = run(main)
+    assert not result.is_error and "RGPD-art-6" in result.content[0].text
+    assert calls == ["licitud", "licitud"]

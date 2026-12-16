@@ -116,24 +116,24 @@ Each change was measured on the same question set (Hit@5 / MRR@10):
 - **It wasn't (4):** the right outcome is to recover it with the agent, or to warn. Answering without it can mislead.
 - **`--without-expected`:** deliberately hides the expected articles, from retrieval and from the agent's tools. This turns all 32 questions into cases where the right outcome is to warn.
 
-Results with `gemma4:12b-mlx` (Ollama, Mac M4 Pro, 24 GB), 16/12/2026, with the current code. The no-check run comes from the same day's previous run: the last changes don't touch that path.
+Results with `gemma4:12b-mlx` (Ollama, Mac M4 Pro, 24 GB), 16/12/2026, with the current code. All five runs use the same code and the same retrieval.
 
 | Normal context | No check | Check | Check + agent |
 |---|---|---|---|
-| Article retrieved (28): cites it | 28 | 27 | 28 |
-| Article retrieved (28): "not enough" by mistake | 0 | 1 | 0 |
+| Article retrieved (28): cites it | 28 | 28 | 28 |
+| Article retrieved (28): "not enough" by mistake | 0 | 0 | 0 |
 | Not retrieved (4): **recovers it** and cites it | 0 | 0 | **3** |
 | Not retrieved (4): warns | 0 | 3 | 0 |
 | Not retrieved (4): **answers without it** | 4 | 1 | **1** |
-| Invented citations (dropped by the code) | 0 of 278 | 0 of 260 | 0 of 318 |
-| Time per answer, median / max | 16 s / 30 s | 24 s / 60 s | 29 s / 60 s |
+| Invented citations (dropped by the code) | 0 of 314 | 0 of 261 | 0 of 308 |
+| Time per answer, median / max | 16 s / 34 s | 25 s / 59 s | 28 s / 59 s |
 
 | Expected articles hidden (32) | Check | Check + agent |
 |---|---|---|
-| Warns that it's not enough | **25** | 21 |
-| Answers without the expected article | 7 | 11 (8 passed by the check, 3 by the agent) |
-| Invented citations | 0 of 60 | 0 of 103 |
-| Time per answer, median | 13 s | 21 s |
+| Warns that it's not enough | **24** | **24** |
+| Answers without the expected article | 8 | 8 (7 passed by the check, 1 by the agent) |
+| Invented citations | 0 of 76 | 0 of 74 |
+| Time per answer, median | 13 s | 23 s |
 
 Full reports in `eval/`:
 
@@ -146,23 +146,16 @@ Full reports in `eval/`:
 **Reading, after reviewing the answers by hand:**
 
 - **The agent fixes 3 of the 4 real retrieval misses.** Lawfulness reaches art. 6, health data art. 9 and transfers to the US art. 45, with no false alarms. The remaining one («¿hay que conservar los datos que se borran?», "do deleted data have to be kept?") never reaches the agent: the check accepts LOPDGDD art. 33, which regulates blocking for the processor, when the question is about the controller (art. 32).
-- **When the real rule is out of reach, the agent looks for alternatives.** With the articles hidden it warns less often (21 vs 25). Its 3 answers:
-  - **digital disconnection:** correct, via the 13th final provision;
-  - **GPS tracking of a work van** and **how long to keep CCTV recordings:** both say openly that the text doesn't settle the question.
-
-  In earlier runs it answered 2–4 of 32, and once it misled: health data answered with art. 6, without art. 9.
-- **The agent stops when it goes round in circles.** After two steps in a row that bring nothing new (a search with no new article in its top 3, or a read that adds no text), it gives up. Before, with the articles hidden, it used all 6 steps in 19 of 24 investigations, mostly rephrasing the same search. Now:
-  - 15 stop this way, 2 give up on their own, 4 still use all 6 steps, and 3 find a rule;
-  - the agent's median time drops from 12 s to 8 s, and the total from 27 s to 21 s;
-  - in the normal context, the 3 recovered cases are unchanged.
+- **When the real rule is out of reach, the agent rarely settles for another one.** With the articles hidden it warns as often as the check alone (24 of 32). Its one answer, digital disconnection via the 13th final provision, is correct. In earlier runs it answered 2–4 of 32, and once it misled: health data answered with art. 6, without art. 9.
+- **The agent stops when it goes round in circles.** After two steps in a row that bring nothing new (a search with no new article in its top 3, or a read that adds no text), it gives up. Before this rule, with the articles hidden, it used all 6 steps in 19 of 24 investigations, mostly rephrasing the same search. In this run, of 25 investigations: 13 stop this way, 5 give up on their own, 6 still use all 6 steps, and 1 finds a rule. The agent's median time is 9 s (it was 12 s).
 - **The check doesn't catch confusion between neighbouring articles.** Examples with the articles hidden, where the check accepted:
-  - for how long the Agency can sanction a "very serious" infringement (art. 72: three years), art. 78, which is about when an already imposed sanction prescribes (in earlier runs, art. 73, "serious" infringements);
-  - art. 14 (data not obtained from the data subject) instead of 13;
-  - blocking for the processor instead of for the controller.
-- **The check can also fail the other way.** In the check-only run it said "not enough" for the CCTV-at-work question even though art. 89 was in the context: the only false alarm in these runs. The check prompt didn't change; it's the model's verdict varying.
-- **With the agent off, a recital-only answer is now a warning.** When the check passes but the answer cites only recitals, the agent takes over; with `AGENT=off` the answer used to go out as is. It's now discarded and the user is warned (once, with the articles hidden: lawfulness).
+  - for how long the Agency can sanction a "very serious" infringement (art. 72: three years), art. 78, which is about when an already imposed sanction prescribes, and sometimes art. 73 ("serious" infringements);
+  - blocking for the processor (art. 33) instead of for the controller (art. 32);
+  - in earlier runs, art. 14 (data not obtained from the data subject) instead of 13.
+- **The check can also fail the other way.** In one earlier check-only run it said "not enough" for the CCTV-at-work question even though art. 89 was in the context. It didn't happen in this run: the model's verdict varies.
+- **With the agent off, a recital-only answer is a warning.** When the check passes but the answer cites only recitals, the agent takes over; with `AGENT=off` the answer is discarded and the user is warned (lawfulness, in both check-only runs).
 - **No invented citations doesn't mean a correct answer.** None of these runs produced one (one earlier run had one, `[LOPDGDD-art-89.12]` when art. 89 has 4 paragraphs, and the code dropped it). The misleading answers cite paragraphs that exist.
-- **Cost:** the check takes about 10 s (median), and the agent, when it runs, about 8–11 s more.
+- **Cost:** the check takes about 10 s (median), and the agent, when it runs, about 9–11 s more.
 - **With 32 questions and a model that varies between runs,** differences of 1–3 questions aren't conclusive. Across all the runs so far, the agent recovers the same 3 of 4 misses every time; the other counts move by up to 3 questions, and which answers mislead changes.
 - **The check prompt was tuned while looking at these same questions.** There is no separate set to validate it; the figures may be optimistic.
 - **It doesn't measure whether each sentence says the same as the cited paragraph.** That's why the reports include the full answers; these cases were found by reading them.

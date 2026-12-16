@@ -28,6 +28,11 @@ def test_best_per_article_uses_the_best_chunk():
         ("el artículo 6.1.f", ["RGPD-art-6", "LOPDGDD-art-6"]),
         ("considerando 47", ["RGPD-cons-47"]),
         ("¿Me pueden despedir por esto?", []),
+        ("artículos 6, 7 y 9 del RGPD", ["RGPD-art-6", "RGPD-art-7", "RGPD-art-9"]),
+        ("art.9 RGPD", ["RGPD-art-9"]),
+        ("artículo 53 bis de la LOPDGDD", ["LOPDGDD-art-53-bis"]),
+        ("el artículo 17 y el Reglamento 2016/679", ["RGPD-art-17"]),  # 2016 isn't an article
+        ("¿Qué parte 6 del RGPD?", []),
     ],
 )
 def test_referenced_ids(question, expected):

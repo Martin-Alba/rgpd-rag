@@ -105,12 +105,16 @@ def evaluate_answers(
             r.error = str(e)
         r.seconds = time.perf_counter() - t
         results.append(r)
-        status = r.error or (
-            ("agent · " if r.agent_used else "")
-            + (
-                "flagged as not enough"
-                if r.insufficient
-                else f"{r.valid_citations} citations, {r.invalid_citations} invented"
+        status = (
+            r.error
+            or ("refused" if r.answer and r.answer.refused else "")
+            or (
+                ("agent · " if r.agent_used else "")
+                + (
+                    "flagged as not enough"
+                    if r.insufficient
+                    else f"{r.valid_citations} citations, {r.invalid_citations} invented"
+                )
             )
         )
         progress(f"[{n}/{len(questions)}] {r.seconds:.1f} s · {status}")
@@ -135,7 +139,8 @@ def summary(results: list[AnswerResult]) -> dict:
 
     return {
         "questions": len(results),
-        "errors": len(results) - len(ok),
+        "errors": sum(1 for r in results if not r.answer),
+        "refused": sum(1 for r in results if r.answer and r.answer.refused),
         "answered": len(answered),
         "with_citations": share(answered, lambda r: r.valid_citations),
         "valid_citations": valid,
@@ -195,8 +200,9 @@ def to_markdown(
         "| Metric | Value |",
         "|---|---|",
         f"| Answers with an error | {s['errors']} |",
+        f"| Refused by the model | {s['refused']} |",
         f"| Answered / “not enough” | {s['answered']} / "
-        f"{s['questions'] - s['errors'] - s['answered']} |",
+        f"{s['questions'] - s['errors'] - s['refused'] - s['answered']} |",
         f"| Answered with at least one citation | {pct(s['with_citations'])} |",
         f"| Valid / invented citations | {s['valid_citations']} / {s['invented_citations']} |",
         f"| **Expected article in the initial search ({s['expected_present']})** | |",

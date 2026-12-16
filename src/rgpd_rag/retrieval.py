@@ -57,10 +57,13 @@ def best_per_article(hits: list[db.Hit], scores: list[float]) -> list[str]:
     return sorted(best, key=lambda a: (-best[a], a))
 
 
+# "artículo 9", "art.9", "arts. 6 y 7", "artículos 6, 7 y 9", "artículo 53 bis", "art. 6.1"
+_NUMBER = r"\d{1,3}(?!\d)(?:\.\d+)?(?:\s+(?:bis|ter|quater)\b)?"
 _ART = re.compile(
-    r"\b(?:art[íi]culos?|arts?\.)\s+(\d{1,3})(?:\.\d+)?(?:\s*(?:,|y|e)\s*(\d{1,3}))?",
+    rf"\b(?:art[íi]culos?|arts?\.?)\s*({_NUMBER}(?:\s*(?:,|y|e)\s*{_NUMBER})*)",
     re.IGNORECASE,
 )
+_ART_ITEM = re.compile(r"(\d{1,3})(?:\.\d+)?(?:\s+(bis|ter|quater)\b)?", re.IGNORECASE)
 _RECITAL = re.compile(r"\bconsiderandos?\s+(\d{1,3})", re.IGNORECASE)
 _LAWS = {
     "LOPDGDD": re.compile(r"\bLOPD(?:GDD)?\b|ley org[áa]nica(?: 3/2018)?", re.IGNORECASE),
@@ -76,8 +79,9 @@ def referenced_ids(question: str) -> list[str]:
         after = [law for pos, law in laws_at if 0 <= pos - m.end() <= 40]
         before = [law for pos, law in laws_at if pos < m.start()]
         laws = after[:1] or before[-1:] or ["RGPD", "LOPDGDD"]
-        for number in filter(None, m.groups()):
-            ids += [f"{law}-art-{int(number)}" for law in laws]
+        for number, suffix in _ART_ITEM.findall(m.group(1)):
+            suffix = f"-{suffix.lower()}" if suffix else ""
+            ids += [f"{law}-art-{int(number)}{suffix}" for law in laws]
     ids += [f"RGPD-cons-{int(n)}" for n in _RECITAL.findall(question)]
     return dedupe(ids)
 

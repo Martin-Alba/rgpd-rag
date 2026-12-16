@@ -187,7 +187,7 @@ def cmd_eval_answers(args: argparse.Namespace) -> None:
         )
     s = summary(results)
     print(
-        f"\nErrors {s['errors']} · answered {s['answered']} · "
+        f"\nErrors {s['errors']} · refused {s['refused']} · answered {s['answered']} · "
         f"with citations {pct(s['with_citations'])} · "
         f"invented {s['invented_citations']}/{s['valid_citations'] + s['invented_citations']} · "
         f"cites expected {pct(s['cites_expected'])} "

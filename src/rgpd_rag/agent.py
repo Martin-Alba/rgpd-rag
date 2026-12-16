@@ -218,18 +218,21 @@ class Researcher:
                 session.add_user("Usa las herramientas: `leer`, `buscar` o `terminar`.")
                 nudged = True
                 continue
+            # Run the other calls first and `terminar` last, whatever order they came in: a
+            # rule in an article read in this same turn must count as read.
+            finish = next((c for c in calls if c.name == "terminar"), None)
             outputs = []
             for call in calls:
                 if call.name == "terminar":
-                    result = self._finish(call.args, read, steps)
-                    break
+                    continue
                 output, summary = self._run(call, state)
                 steps.append(Step(call.name, call.args, summary))
                 outputs.append((call, output))
-                if state.idle >= self.patience:
-                    stuck = True
-                    break
-            if result or stuck:
+            if finish is not None:
+                result = self._finish(finish.args, read, steps)
+                break
+            if state.idle >= self.patience:
+                stuck = True
                 break
             left = self.max_steps - turn - 1
             note = (
@@ -286,8 +289,7 @@ class Researcher:
                 )
             return output, ", ".join(a.id for a in found) or "nada"
         if call.name == "leer":
-            refs = call.args.get("ids") or []
-            refs = [refs] if isinstance(refs, str) else [str(r) for r in refs]
+            refs = _as_list(call.args.get("ids"))
             articles, missing = self.library.read(refs[:MAX_READ_PER_CALL])
             again = [a for a in articles if a.id in read]
             fits, over = [], []
@@ -321,7 +323,7 @@ class Researcher:
     def _finish(self, args: dict, read: dict[str, Article], steps: list[Step]) -> Research:
         raw_rule = str(args.get("regla") or "")
         tags = rule_tags(raw_rule)
-        chosen_ids = [normalize_id(str(i)) for i in args.get("articulos") or []]
+        chosen_ids = [normalize_id(i) for i in _as_list(args.get("articulos"))]
         valid_tags = {tag(a, i) for a in read.values() for i in range(len(a.paragraphs))}
         grounded_tags = [t for t in tags if t in valid_tags and is_normative(t)]
         grounded = bool(grounded_tags)
@@ -344,6 +346,15 @@ class Researcher:
 
 
 _RULE_TAG = re.compile(r"(?:RGPD|LOPDGDD)-[A-Za-z0-9-]+\.\d+")
+
+
+def _as_list(value: Any) -> list[str]:
+    """A list argument as the model sent it: a list, a single string, or something unusable."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list | tuple):
+        return [str(v) for v in value]
+    return []
 
 
 def rule_tags(text: str) -> list[str]:

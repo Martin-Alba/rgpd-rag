@@ -27,7 +27,7 @@ class Settings:
     agent: str  # off | fallback | always (pipeline.py)
     agent_max_steps: int
     # Host header values the API accepts (DNS rebinding protection). See security.py.
-    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "::1")
+    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "[::1]")
 
 
 def get_settings() -> Settings:
@@ -54,7 +54,7 @@ def get_settings() -> Settings:
         agent_max_steps=int(os.getenv("AGENT_MAX_STEPS", "6")),
         allowed_hosts=tuple(
             h.strip()
-            for h in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,::1").split(",")
+            for h in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
             if h.strip()
         ),
     )

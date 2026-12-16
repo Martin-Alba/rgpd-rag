@@ -108,25 +108,42 @@ for (const ex of EXAMPLES) {
 }
 $("form").onsubmit = (e) => { e.preventDefault(); ask(); };
 
+let busy = false;  // one question at a time: otherwise a slower answer could overwrite a newer one
+
 async function ask() {
   const question = $("q").value.trim();
-  if (question.length < 3) return;
-  $("send").disabled = true;
+  if (question.length < 3 || busy) return;
+  busy = true;
+  setBusy(true);
   $("answer").innerHTML = '<span class="meta">Buscando y redactando…</span>';
   $("sources").innerHTML = ""; $("meta").textContent = ""; $("agent").hidden = true;
   try {
-    const res = await fetch("/api/ask", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || res.statusText);
+    let res;
+    try {
+      res = await fetch("/api/ask", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+    } catch {
+      throw new Error("No se ha podido conectar con el servidor.");
+    }
+    const data = await res.json().catch(() => null);  // an error page may not be JSON
+    if (!res.ok || !data) {
+      const detail = typeof data?.detail === "string" ? data.detail : null;
+      throw new Error(detail || `No se ha podido responder (error ${res.status}). Inténtalo de nuevo.`);
+    }
     render(data);
   } catch (err) {
     $("answer").innerHTML = `<span class="error">${esc(String(err.message || err))}</span>`;
   } finally {
-    $("send").disabled = false;
+    busy = false;
+    setBusy(false);
   }
+}
+
+function setBusy(on) {
+  $("send").disabled = on;
+  document.querySelectorAll("#examples button").forEach((b) => (b.disabled = on));
 }
 
 function render(data) {

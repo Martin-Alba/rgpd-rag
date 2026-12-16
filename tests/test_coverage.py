@@ -181,3 +181,22 @@ def test_without_context_tags_the_verdict_alone_is_read():
     # parse_coverage without `valid_tags` (no context to validate against) reads only the verdict.
     assert parse_coverage("SUFICIENTE: sí").sufficient
     assert not parse_coverage("SUFICIENTE: no").sufficient
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "REGLA: ninguna\n**SUFICIENTE**: no\n**FALTA**: el plazo",
+        "**REGLA:** ninguna\n**SUFICIENTE:** no\n**FALTA:** el plazo",
+    ],
+)
+def test_bold_labels_are_still_read(text):
+    # Local models often bold the labels. A "no" must not be read as unparseable (fail open).
+    coverage = parse_coverage(text, {"RGPD-art-6.1"})
+    assert coverage.parsed and not coverage.sufficient
+    assert coverage.missing == "el plazo"
+
+
+def test_bold_rule_label_is_still_grounded():
+    coverage = parse_coverage("**REGLA:** [RGPD-art-6.1]\n**SUFICIENTE:** sí", {"RGPD-art-6.1"})
+    assert coverage.sufficient and coverage.rule == ["RGPD-art-6.1"]

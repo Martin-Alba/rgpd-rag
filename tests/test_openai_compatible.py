@@ -153,3 +153,43 @@ def test_missing_model_name_is_rejected_up_front():
     with pytest.raises(GenerationError, match="LLM_MODEL") as e:
         OpenAICompatibleGenerator("http://llm.test/v1", "")
     assert e.value.status_code == 503
+
+
+def test_article_level_tags_are_dropped_and_reported():
+    # The prompt asks for paragraph tags; "[RGPD-art-33]" (or an invented article) must not
+    # stay in the text or go uncounted.
+    segments, invalid = parse_citations("En 72 horas [RGPD-art-33]. Y algo [RGPD-art-99].", [A33])
+    assert "".join(s.text for s in segments) == "En 72 horas. Y algo."
+    assert invalid == ["RGPD-art-33", "RGPD-art-99"]
+
+
+@pytest.mark.parametrize(
+    ("status", "status_out"), [(429, 429), (503, 503), (504, 504), (500, 502), (400, 502)]
+)
+def test_server_status_codes_keep_their_meaning(status, status_out):
+    gen = _generator(lambda r: httpx.Response(status, json={"error": {"message": "x"}}))
+    with pytest.raises(GenerationError) as e:
+        gen.answer("¿?", [A33])
+    assert e.value.status_code == status_out
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, json={"error": "overloaded"}),
+        httpx.Response(200, json={"choices": []}),
+        httpx.Response(200, json={"choices": [{"message": None}]}),
+        httpx.Response(200, json=[1, 2]),
+        httpx.Response(200, text="<html>proxy error</html>"),
+        httpx.Response(500, json=[1, 2]),
+    ],
+)
+def test_malformed_server_responses_are_generation_errors(response):
+    """Instead of a KeyError or IndexError that would end as an unhandled 500."""
+    gen = _generator(lambda r: response)
+    for call in (gen.answer, gen.check):
+        with pytest.raises(GenerationError):
+            call("¿?", [A33])
+    session = gen.agent_session("system", "user", [])
+    with pytest.raises(GenerationError):
+        session.next()

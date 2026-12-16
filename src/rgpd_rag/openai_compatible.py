@@ -35,7 +35,9 @@ conocimiento propio ni con otras normas.
 - Escribe en español claro, para alguien que no es jurista, y ve al grano. Sin títulos ni \
 listas: párrafos breves."""
 
-_TAG = r"(?:RGPD|LOPDGDD)-[A-Za-z0-9-]+\.\d+"
+# The paragraph part is optional so that article-level tags ("[RGPD-art-6]"), which the prompt
+# doesn't allow, are also caught: they're removed from the text and counted as invalid.
+_TAG = r"(?:RGPD|LOPDGDD)-[A-Za-z0-9-]+(?:\.\d+)?"
 _GROUP = re.compile(rf"\s*\[\s*({_TAG}(?:\s*[,;]\s*{_TAG})*)\s*\]")
 _THINK = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 
@@ -118,12 +120,17 @@ class OpenAICompatibleGenerator:
                 f"No se pudo conectar con {self.base_url}. ¿Está el servidor del modelo en marcha?"
             ) from e
         if res.status_code >= 400:
-            raise GenerationError(_server_error(res, self.model))
-        return res.json()
+            # Rate limits and unavailability keep their meaning; anything else is a bad gateway.
+            status = res.status_code if res.status_code in (429, 503, 504) else 502
+            raise GenerationError(_server_error(res, self.model), status)
+        try:
+            return res.json()
+        except ValueError as e:
+            raise GenerationError(_unexpected(res.text)) from e
 
     def answer(self, question: str, articles: list[Article]) -> Answer:
         data = self._post(self.build_request(question, articles))
-        choice = data["choices"][0]
+        choice = _first_choice(data)
         text = _THINK.sub("", choice["message"].get("content") or "").strip()
         segments, invalid = parse_citations(text, articles)
         usage = data.get("usage") or {}
@@ -146,7 +153,7 @@ class OpenAICompatibleGenerator:
         body["messages"][1]["content"] += f"\n\n{CHECK_INSTRUCTION}"
         body["max_tokens"] = 300
         data = self._post(body)
-        return _THINK.sub("", data["choices"][0]["message"].get("content") or "").strip()
+        return _THINK.sub("", _first_choice(data)["message"].get("content") or "").strip()
 
     def agent_session(self, system: str, user: str, tools: list[dict]) -> OpenAIAgentSession:
         return OpenAIAgentSession(self, system, user, tools)
@@ -188,11 +195,11 @@ class OpenAIAgentSession:
         if self.gen.reasoning_effort:
             body["reasoning_effort"] = self.gen.reasoning_effort
         data = self.gen._post(body)
+        message = _first_choice(data)["message"]
         usage = data.get("usage") or {}
         self.input_tokens += usage.get("prompt_tokens", 0)
         self.output_tokens += usage.get("completion_tokens", 0)
 
-        message = data["choices"][0]["message"]
         text = _THINK.sub("", message.get("content") or "").strip()
         raw_calls = message.get("tool_calls") or []
         self.messages.append(
@@ -225,12 +232,28 @@ def _arguments(fn: dict) -> dict:
     return args if isinstance(args, dict) else {}
 
 
+def _first_choice(data: object) -> dict:
+    """The first choice of a chat completion, or a GenerationError if the shape is wrong."""
+    try:
+        choice = data["choices"][0]  # type: ignore[index]
+        if isinstance(choice, dict) and isinstance(choice.get("message"), dict):
+            return choice
+    except (KeyError, IndexError, TypeError):
+        pass
+    raise GenerationError(_unexpected(str(data)))
+
+
+def _unexpected(body: str) -> str:
+    return f"Respuesta inesperada del servidor del modelo: {body[:200]}"
+
+
 def _server_error(res: httpx.Response, model: str) -> str:
     try:
-        detail = res.json().get("error", "")
-        detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
+        body = res.json()
     except ValueError:
-        detail = res.text
+        body = res.text
+    detail = body.get("error", "") if isinstance(body, dict) else body
+    detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
     if "memory" in detail.lower():
         return (
             f"El modelo {model} se ha quedado sin memoria con este contexto. "

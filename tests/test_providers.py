@@ -121,3 +121,24 @@ def test_check_metrics_and_removing_expected_articles():
     assert report_name("m", check=False) == "answers-m-no-check.md"
     assert "no agent" in to_markdown(removed, "fake", "x", 6, check=False)
     assert "agent `fallback`" in report
+
+
+def test_refusals_are_not_counted_as_errors():
+    class Refuses(FakeGenerator):
+        def answer(self, question, articles):
+            return Answer([], "fake", refused=True)
+
+    results = evaluate_answers(
+        FakeRetriever(),
+        Refuses(),
+        [Question("nos han hackeado", ["RGPD-art-33"]), Question("¿y esto?", ["RGPD-art-5"])],
+        k=6,
+        check=False,
+        agent="off",
+        progress=lambda *_: None,
+    )
+    s = summary(results)
+    assert (s["errors"], s["refused"], s["answered"]) == (0, 2, 0)
+    report = to_markdown(results, "fake", "openai-compatible", 6)
+    assert "| Refused by the model | 2 |" in report
+    assert "| Answered / “not enough” | 0 / 0 |" in report

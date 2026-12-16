@@ -132,8 +132,12 @@ class SecurityHeaders:
             await self.app(scope, receive, send)
             return
 
+        started = False
+
         async def send_with_headers(message: Message) -> None:
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 headers = MutableHeaders(scope=message)
                 for name, value in self.HEADERS.items():
                     headers[name] = value
@@ -141,4 +145,13 @@ class SecurityHeaders:
                     headers["content-security-policy"] = self.csp
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        try:
+            await self.app(scope, receive, send_with_headers)
+        except Exception:
+            # An unhandled error would otherwise get Starlette's bare 500, built outside this
+            # middleware and without these headers. Answer here and re-raise so the server
+            # still logs the traceback.
+            if not started:
+                response = JSONResponse({"detail": "Error interno del servidor."}, 500)
+                await response(scope, receive, send_with_headers)
+            raise

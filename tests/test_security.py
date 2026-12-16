@@ -53,7 +53,7 @@ def test_unknown_host_is_rejected():
     assert evil.post("/api/ask", json={"question": "¿Qué es un dato?"}).status_code == 400
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
 def test_local_hosts_are_accepted(host):
     assert TestClient(api.app, base_url=f"http://{host}:8000").get("/").status_code == 200
 
@@ -213,3 +213,21 @@ def test_page_only_links_to_the_boe(client):
     html = client.get("/").text
     assert "BOE_URL.test(s.url)" in html
     assert 'href="${esc(s.url)}"' in html
+
+
+def test_unhandled_errors_still_get_security_headers_and_no_internals(monkeypatch):
+    # Starlette's own 500 is built outside the middleware stack, without these headers.
+    monkeypatch.setattr(api.db, "connect", lambda url: nullcontext(None))
+    monkeypatch.setattr(api, "_retriever", lambda conn: None)
+    monkeypatch.setattr(api, "_generator", lambda: None)
+
+    def respond(*args, **kwargs):
+        raise KeyError("secret internal detail")
+
+    monkeypatch.setattr(api, "respond", respond)
+    client = TestClient(api.app, base_url="http://127.0.0.1", raise_server_exceptions=False)
+    r = client.post("/api/ask", json={"question": "¿Qué es un dato personal?"})
+    assert r.status_code == 500
+    assert r.json() == {"detail": "Error interno del servidor."}
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "secret" not in r.text

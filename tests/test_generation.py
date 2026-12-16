@@ -1,5 +1,7 @@
 from types import SimpleNamespace as NS
 
+import pytest
+
 from rgpd_rag.generation import FALLBACK_BETA, build_request, parse_response
 from rgpd_rag.sources import Article
 
@@ -135,3 +137,29 @@ def test_full_round_trip_through_the_sdk_with_a_mocked_api():
     assert answer.text == "Debe notificarse en 72 horas."
     assert answer.cited_ids == ["RGPD-art-33"]
     assert answer.input_tokens == 321
+
+
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [("timeout", 504), (529, 503), (503, 503), (500, 502)],
+)
+def test_claude_errors_keep_their_meaning(failure, status):
+    """A timeout is a 504 and an overloaded API a 503, not a generic 502."""
+    import anthropic
+    import httpx2
+
+    from rgpd_rag.generation import ClaudeGenerator, GenerationError
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if failure == "timeout":
+            raise httpx2.ReadTimeout("timed out", request=request)
+        return httpx2.Response(failure, json={"type": "error", "error": {"type": "x"}})
+
+    client = anthropic.Anthropic(
+        api_key="test",
+        max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+    )
+    with pytest.raises(GenerationError) as e:
+        ClaudeGenerator("claude-opus-5-5", client).answer("¿Plazo?", [ART])
+    assert e.value.status_code == status

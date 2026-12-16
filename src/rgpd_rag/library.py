@@ -16,15 +16,31 @@ from .retrieval import Retriever
 from .security import clean_text
 from .sources import Article
 
-_ID = re.compile(r"(RGPD|LOPDGDD)-(art|cons|da|df|dt|dd)(-[0-9a-z-]+)?")
-_TAG_SUFFIX = re.compile(r"\.\d+$")  # RGPD-art-6.1 → RGPD-art-6
+# An id as the corpus writes it, in any case, optionally as a paragraph tag:
+# RGPD-art-6, rgpd-cons-46, LOPDGDD-DA-17, LOPDGDD-art-53-bis, [RGPD-art-6.1], LOPDGDD-dd.
+_ID = re.compile(
+    r"(rgpd|lopdgdd)-(art|cons|da|df|dt|dd)(?:-(\d+))?(?:-(bis|ter|quater))?(?:\.\d+)?",
+    re.IGNORECASE,
+)
+_PROVISIONS = {"adicional": "da", "transitoria": "dt", "final": "df", "derogatoria": "dd"}
+_PROVISION = re.compile(
+    r"disposici[oó]n\s+(adicional|transitoria|final|derogatoria)\s+(?:(\d+)|única\b)"
+)
+_RECITAL = re.compile(r"considerandos?\s+(\d+)")
+_ARTICLE = re.compile(r"\b(?:art[íi]culos?|arts?\.?)\s*(\d+)(?:\s*(bis|ter|quater)\b)?")
+_LAW_NUMBER = re.compile(r"\d+/\d+")  # "3/2018", "2016/679": the law's own number
 
 
 def normalize_id(ref: str) -> str:
-    """Turns "RGPD art. 6", "artículo 53 bis LOPDGDD" or "[RGPD-art-6.1]" into an id."""
+    """Turns "RGPD art. 6", "artículo 53 bis LOPDGDD" or "[RGPD-art-6.1]" into an id.
+
+    When the reference is ambiguous it comes back unchanged, so it shows up as "not found"
+    instead of pointing to a different article.
+    """
     text = ref.strip().strip("[]`'\" ")
-    if _ID.fullmatch(_TAG_SUFFIX.sub("", text)):
-        return _TAG_SUFFIX.sub("", text)
+    if m := _ID.fullmatch(text):
+        law, kind, number, suffix = m.groups()
+        return "-".join(p for p in (law.upper(), kind.lower(), number, suffix) if p)
     low = text.lower()
     if "lopd" in low or "ley orgánica" in low:
         law = "LOPDGDD"
@@ -32,12 +48,15 @@ def normalize_id(ref: str) -> str:
         law = "RGPD"
     else:
         return text
-    number = re.search(r"(\d+)(?:\s*(bis|ter|quater))?", low)
-    if not number:
-        return text
-    kind = "cons" if "consider" in low else "art"
-    suffix = f"-{number.group(2)}" if number.group(2) else ""
-    return f"{law}-{kind}-{number.group(1)}{suffix}"
+    if m := _PROVISION.search(low):
+        kind = _PROVISIONS[m.group(1)]
+        return f"{law}-{kind}-{m.group(2)}" if m.group(2) else f"{law}-{kind}"
+    if m := _RECITAL.search(low):
+        return f"{law}-cons-{m.group(1)}"
+    if m := _ARTICLE.search(low):
+        return f"{law}-art-{m.group(1)}" + (f"-{m.group(2)}" if m.group(2) else "")
+    numbers = re.findall(r"\d+", _LAW_NUMBER.sub("", low))
+    return f"{law}-art-{numbers[0]}" if len(numbers) == 1 else text
 
 
 class Library:

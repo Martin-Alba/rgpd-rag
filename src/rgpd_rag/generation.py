@@ -180,7 +180,10 @@ def claude_errors() -> Iterator[None]:
             "Demasiadas peticiones a la API de Claude. Prueba en unos segundos.", 429
         ) from e
     except anthropic.APIStatusError as e:
-        raise GenerationError(f"Error de la API de Claude ({e.status_code}).") from e
+        status = 503 if e.status_code in (503, 529) else 502  # 529: overloaded
+        raise GenerationError(f"Error de la API de Claude ({e.status_code}).", status) from e
+    except anthropic.APITimeoutError as e:  # before APIConnectionError: it's a subclass of it
+        raise GenerationError("La API de Claude no respondió a tiempo.", 504) from e
     except anthropic.APIConnectionError as e:
         raise GenerationError("No se pudo conectar con la API de Claude.") from e
 
