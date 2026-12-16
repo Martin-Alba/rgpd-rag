@@ -1,13 +1,10 @@
 # Search agent and MCP server
 
-Working document: decisions, how it works and results. Updated as the work progresses.
-
 ## Why
 
 - Semantic retrieval misses in ~1 of every 8 questions (`eval/retrieval.md`).
 - The pre-check (`answering/coverage.py`) already catches many of those misses, but it only warns: "the articles aren't enough".
 - An agent can do what a person would: rephrase the search in legal terms, or ask directly for "GDPR article 6".
-- Also, "agents" shows up in 5 of the 6 AI job postings this project is aimed at.
 
 ## How it works
 
