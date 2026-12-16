@@ -7,7 +7,10 @@ them through `Depends(get_services)`, which the tests override with fakes.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib.metadata import version
@@ -17,7 +20,8 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import RetrievalMode, Settings, get_settings
@@ -74,6 +78,14 @@ def http_status(error: RagError) -> int:
     if isinstance(error, ModelUnavailable | ConfigError | DatabaseError):
         return 503
     return 502
+
+
+class _Cancelled(Exception):
+    """The client closed the stream: stop the pipeline at its next step."""
+
+
+def _sse(event: dict) -> str:
+    return f"event: {event['event']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
 def get_services(request: Request) -> Services:
@@ -137,6 +149,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     def index() -> FileResponse:
         return FileResponse(STATIC / "index.html")
 
+    # Fonts and other static files. Served by the app itself: no third-party CDN sees visitors.
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
     @app.get(
         "/api/health", response_model=HealthResponse, responses={503: {"model": HealthResponse}}
     )
@@ -194,4 +209,82 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         )
         return AskResponse.of(response)
 
+    @app.post(
+        "/api/ask/stream",
+        response_class=StreamingResponse,
+        responses={200: {"content": {"text/event-stream": {}}, "description": STREAM_DOC}},
+    )
+    async def ask_stream(body: AskRequest, services: ServicesDep) -> StreamingResponse:
+        """Like /api/ask, as Server-Sent Events: each step as it happens, then the result."""
+        s = services.settings
+        loop = asyncio.get_running_loop()
+        events: asyncio.Queue[dict | None] = asyncio.Queue()
+        cancelled = threading.Event()
+
+        def put(event: dict | None) -> None:
+            loop.call_soon_threadsafe(events.put_nowait, event)
+
+        def on_event(event: dict) -> None:
+            if cancelled.is_set():
+                raise _Cancelled
+            put(event)
+
+        def work() -> None:
+            try:
+                response = respond(
+                    body.question,
+                    services.library(),
+                    services.generator,
+                    k=body.k or s.top_k,
+                    check=s.context_check,
+                    agent=s.agent,
+                    max_steps=s.agent_max_steps,
+                    on_event=on_event,
+                )
+                put({"event": "result", "data": AskResponse.of(response).model_dump()})
+            except _Cancelled:
+                log.info("Question cancelled by the client")
+            except RagError as e:
+                status = http_status(e)
+                log.warning("Streamed answer failed (%s, %s): %s", status, type(e).__name__, e)
+                put(
+                    {
+                        "event": "error",
+                        "status": status,
+                        "detail": PUBLIC_ERRORS.get(status, DEFAULT_ERROR),
+                    }
+                )
+            except Exception:
+                log.exception("Streamed answer failed")
+                put({"event": "error", "status": 500, "detail": "Error interno del servidor."})
+            finally:
+                put(None)
+
+        # The pipeline blocks (model calls), so it runs in the default thread pool.
+        loop.run_in_executor(None, work)
+
+        async def stream() -> AsyncIterator[str]:
+            try:
+                while (event := await events.get()) is not None:
+                    yield _sse(event)
+            finally:  # also when the client disconnects: stop the work at its next step
+                cancelled.set()
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
     return app
+
+
+STREAM_DOC = """Server-Sent Events, in order:
+
+- `stage`: `{"stage": "search" | "check" | "agent" | "answer", "state": "running"}`, then the
+  same stage with `"state": "done"` (or `"discarded"` for an answer that cited only recitals)
+  and `"ms"`, plus `found` (search), `sufficient` (check) or `rule` (agent).
+- `agent_step`: `{"tool", "args", "result"}` for each step of the search agent.
+- `result`: `{"data": <the same body as /api/ask>}`, last.
+- `error`: `{"status", "detail"}`, last, instead of `result`.
+"""

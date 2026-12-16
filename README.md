@@ -6,9 +6,9 @@ Answers questions about data protection in Spain from the official text of the *
 
 When retrieval misses the article that governs the question, a tool-using search agent looks for it. The same search and read tools are also exposed through an MCP server. Built with Python, FastAPI, PostgreSQL + pgvector and local multilingual embeddings. Answers come from Claude, with the API's search-result citations, or from any OpenAI-compatible model (Ollama, LM Studio, Groq…), with citations validated in code.
 
-![The web UI: an answer with numbered citations and, on the right, the cited paragraphs of GDPR article 6 highlighted](docs/screenshot.jpg)
+![The web UI: an answer with numbered citations and, on the right, LOPDGDD article 7 with the cited paragraph highlighted](docs/screenshot.jpg)
 
-*The web UI. Each number opens the cited paragraph, highlighted on the right. Here the first search missed GDPR art. 6 and the agent found it.*
+*The web UI. While it works, one line says which step it's on (search, check, answer); each number then opens the cited paragraph, highlighted on the right.*
 
 ## At a glance
 
@@ -88,6 +88,7 @@ per paragraph, and returns the answer in spans, each with the paragraphs that su
   - It runs when the check says the articles aren't enough, or when the answer relies only on recitals.
   - It researches but doesn't answer: it finishes by naming the rule, which is validated the same way as in the check. The answer is written by the same code as always.
   - Decisions and results in [`docs/agent-and-mcp.md`](docs/agent-and-mcp.md).
+- **Progress is streamed, not guessed.** `/api/ask/stream` sends each step as it happens (Server-Sent Events): the search, the check, every move of the agent, a discarded draft. The UI shows the real step instead of a spinner, and cancelling closes the stream, which stops the pipeline before its next model call.
 - **Server-side fallbacks** (`fallbacks: "default"`): if a safety classifier rejects the request, the API retries it with the recommended fallback model, within the same call.
 
 ### Code layout
@@ -226,6 +227,7 @@ claude mcp add rgpd -- uv --directory /path/to/rgpd-rag run rgpd-rag mcp
 | Method | Path | What it does |
 |---|---|---|
 | `POST` | `/api/ask` | `{"question": "...", "k": 6}` → answer in spans with their citations, articles used, the agent's steps, timings and tokens. `k` defaults to `TOP_K` |
+| `POST` | `/api/ask/stream` | The same, as Server-Sent Events: each step as it happens (`stage`, `agent_step`), then `result` or `error`. The web UI uses this one |
 | `GET` | `/api/search?q=...&mode=dense\|keyword\|hybrid\|rerank` | Retrieval only, to see why a question brings back what it does. Returns the mode actually used |
 | `GET` | `/api/health` | Configuration and whether the database is reachable and indexed (503 if not) |
 | `GET` | `/docs` | OpenAPI (FastAPI), with the response models and error codes |

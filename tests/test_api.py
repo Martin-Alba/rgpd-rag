@@ -1,10 +1,12 @@
 """The API's response contract (what the web UI reads), on fake services: no database or model."""
 
+import json
 from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
 from rgpd_rag.api import create_app
+from rgpd_rag.errors import ModelTimeout
 from rgpd_rag.models import Answer, Citation, Segment, ToolCall
 
 from .conftest import FakeDatabase, FakeRetriever, FakeServices, article
@@ -156,3 +158,99 @@ def test_openapi_documents_the_response_models(client):
     assert ask["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/AskResponse")
     assert {"429", "502", "503", "504"} <= set(ask)
     assert {"AskResponse", "SearchResponse", "HealthResponse"} <= set(spec["components"]["schemas"])
+
+
+# --------------------------------------------------------------------------- streaming
+
+
+def _events(client: TestClient, question: str) -> list[dict]:
+    """The Server-Sent Events of /api/ask/stream, parsed."""
+    events = []
+    with client.stream("POST", "/api/ask/stream", json={"question": question}) as r:
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/event-stream")
+        name = None
+        for line in r.iter_lines():
+            if line.startswith("event: "):
+                name = line[7:]
+            elif line.startswith("data: "):
+                event = json.loads(line[6:])
+                assert event["event"] == name
+                events.append(event)
+    return events
+
+
+def _stages(events: list[dict]) -> list[str]:
+    return [f"{e['stage']}:{e['state']}" for e in events if e["event"] == "stage"]
+
+
+def test_stream_reports_each_stage_then_the_result():
+    services = FakeServices(generator=Model(), retriever=FakeRetriever([ART33]))
+    events = _events(_client(services), "¿Plazo para notificar?")
+    assert _stages(events) == [
+        "search:running",
+        "search:done",
+        "check:running",
+        "check:done",
+        "answer:running",
+        "answer:done",
+    ]
+    assert events[1]["found"] == 1 and events[3]["sufficient"] is True
+    assert all(e["ms"] >= 0 for e in events if e.get("state") == "done")
+    assert events[-1]["event"] == "result"
+    # The result is the same body as /api/ask.
+    assert events[-1]["data"]["answer"]["segments"][0]["text"] == "En 72 horas"
+
+
+def test_stream_includes_the_agent_steps():
+    script = [
+        [("leer", {"ids": ["RGPD-art-33"]})],
+        [("terminar", {"regla": "RGPD-art-33.1", "articulos": ["RGPD-art-33"]})],
+    ]
+    services = FakeServices(
+        generator=Model(enough=False, script=script), retriever=FakeRetriever([ART33])
+    )
+    events = _events(_client(services), "¿Plazo?")
+    assert _stages(events) == [
+        "search:running",
+        "search:done",
+        "check:running",
+        "check:done",
+        "agent:running",
+        "agent:done",
+        "answer:running",
+        "answer:done",
+    ]
+    steps = [e for e in events if e["event"] == "agent_step"]
+    assert [s["tool"] for s in steps] == ["leer", "terminar"]
+    assert next(e for e in events if e.get("stage") == "agent" and e["state"] == "done")[
+        "rule"
+    ] == ("RGPD-art-33.1")
+    assert events[-1]["event"] == "result"
+
+
+def test_stream_reports_errors_without_internals():
+    class Broken(Model):
+        def check(self, question, articles):
+            raise ModelTimeout("http://10.0.0.1:11434 no respondió")
+
+    services = FakeServices(generator=Broken(), retriever=FakeRetriever([ART33]))
+    events = _events(_client(services), "¿Plazo?")
+    assert events[-1] == {
+        "event": "error",
+        "status": 504,
+        "detail": "El modelo ha tardado demasiado en responder. Inténtalo de nuevo.",
+    }
+    assert "10.0.0.1" not in json.dumps(events)
+
+
+def test_stream_validates_the_question_like_ask():
+    r = _client(FakeServices()).post("/api/ask/stream", json={"question": "a\x00b"})
+    assert r.status_code == 422
+
+
+def test_static_font_is_served_and_allowed_by_the_csp():
+    client = _client(FakeServices())
+    r = client.get("/static/fonts/PublicSans-wght.woff2")
+    assert r.status_code == 200 and r.content[:4] == b"wOF2"
+    assert "font-src 'self'" in client.get("/").headers["content-security-policy"]

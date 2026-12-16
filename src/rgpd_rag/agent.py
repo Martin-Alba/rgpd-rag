@@ -11,6 +11,7 @@ The prompts, tools and tool output stay in Spanish, like the corpus and the answ
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -171,7 +172,14 @@ class Researcher:
         self.max_read_chars = max_read_chars
         self.patience = patience
 
-    def research(self, question: str, initial: list[Article], hint: str = "") -> Research:
+    def research(
+        self,
+        question: str,
+        initial: list[Article],
+        hint: str = "",
+        on_step: Callable[[Step], None] | None = None,
+    ) -> Research:
+        """Investigates the question. `on_step` is called with each step as it happens."""
         t = time.perf_counter()
         session = self.llm.agent_session(
             SYSTEM_PROMPT, first_message(question, initial, hint), TOOLS
@@ -182,6 +190,14 @@ class Researcher:
         result: Research | None = None
         nudged = False
         stuck = False
+        reported = 0
+
+        def report() -> None:  # tell the caller about the steps taken since the last call
+            nonlocal reported
+            for step in steps[reported:]:
+                if on_step:
+                    on_step(step)
+            reported = len(steps)
 
         for turn in range(self.max_steps):
             _, calls = session.next()
@@ -201,6 +217,7 @@ class Researcher:
                 output, summary = self._run(call, state)
                 steps.append(Step(call.name, call.args, summary))
                 outputs.append((call, output))
+            report()
             if finish is not None:
                 result = self._finish(finish.args, read, steps)
                 break
@@ -226,6 +243,7 @@ class Researcher:
         elif result is None:
             steps.append(Step("terminar", {}, "sin terminar: se agotaron los pasos"))
             result = Research([], missing="el agente no encontró la regla en los pasos que tenía")
+        report()
         result.steps = steps
         result.seconds = time.perf_counter() - t
         result.input_tokens = session.input_tokens
