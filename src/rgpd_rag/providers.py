@@ -2,39 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Protocol
-
-from .config import Settings
-from .generation import Answer, ClaudeGenerator, GenerationError
-from .sources import Article
-
-PROVIDERS = ("anthropic", "openai-compatible")
+from .config import LLM_PROVIDERS, Settings
+from .errors import ConfigError
+from .generation import ClaudeGenerator
+from .models import LLM
+from .openai_compatible import OpenAICompatibleGenerator
 
 
-class Generator(Protocol):
-    model: str
-
-    def answer(self, question: str, articles: list[Article]) -> Answer: ...
-
-    def check(self, question: str, articles: list[Article]) -> str: ...
-
-
-def make_generator(settings: Settings) -> Generator:
+def make_generator(settings: Settings) -> LLM:
     if settings.llm_provider == "anthropic":
         return ClaudeGenerator(settings.claude_model)
     if settings.llm_provider == "openai-compatible":
-        from .openai_compatible import OpenAICompatibleGenerator
-
         return OpenAICompatibleGenerator(
             settings.llm_base_url,
             settings.llm_model,
             api_key=settings.llm_api_key,
             reasoning_effort=settings.llm_reasoning_effort,
         )
-    raise GenerationError(
-        f"LLM_PROVIDER={settings.llm_provider!r} no es válido. Opciones: {', '.join(PROVIDERS)}.",
-        503,
-    )
+    options = ", ".join(LLM_PROVIDERS)
+    raise ConfigError(f"LLM_PROVIDER={settings.llm_provider!r} no es válido. Opciones: {options}.")
 
 
 def model_name(settings: Settings) -> str:

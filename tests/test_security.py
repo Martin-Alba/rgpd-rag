@@ -1,39 +1,42 @@
 """Regression tests for the attacks from the local security run (README, "Security").
 
-They use FastAPI's test client, with no database, models or key: everything checked here
-happens before retrieval, or with the pipeline replaced by a fake.
+They use FastAPI's test client on fake services (conftest.py), with no database, models or
+key: everything checked here happens before retrieval, or with the pipeline replaced by a fake.
 """
 
 import base64
 import hashlib
 import logging
 import re
-from contextlib import nullcontext
 
 import pytest
 from fastapi.testclient import TestClient
 
-from rgpd_rag import api, db
-from rgpd_rag.generation import Answer, GenerationError, Segment
+from rgpd_rag import api
+from rgpd_rag.api import create_app
+from rgpd_rag.errors import (
+    ConfigError,
+    GenerationError,
+    ModelTimeout,
+    ModelUnavailable,
+    RateLimited,
+)
 from rgpd_rag.library import Library
+from rgpd_rag.models import Answer, Segment
 from rgpd_rag.pipeline import Response
-from rgpd_rag.security import MAX_BODY_BYTES, clean_text
+from rgpd_rag.retrieval import RetrievalResult
+from rgpd_rag.security import MAX_BODY_BYTES
+from rgpd_rag.text import clean_text
+
+from .conftest import FakeServices
 
 INTERNAL_URL = "http://10.20.30.40:11434/v1"
 
 
 @pytest.fixture
-def client():
-    return TestClient(api.app, base_url="http://127.0.0.1")
-
-
-@pytest.fixture
 def fake_pipeline(monkeypatch):
-    """Replaces the database, retrieval and generation; records the questions received."""
+    """Replaces the pipeline; records the questions received."""
     calls = []
-    monkeypatch.setattr(api.db, "connect", lambda url: nullcontext(None))
-    monkeypatch.setattr(api, "_retriever", lambda conn: None)
-    monkeypatch.setattr(api, "_generator", lambda: None)
 
     def respond(question, *args, **kwargs):
         calls.append(question)
@@ -48,14 +51,15 @@ def fake_pipeline(monkeypatch):
 
 def test_unknown_host_is_rejected():
     # DNS rebinding: a malicious site resolves its own name to 127.0.0.1 and talks to the API.
-    evil = TestClient(api.app, base_url="http://attacker.example")
+    evil = TestClient(create_app(services=FakeServices()), base_url="http://attacker.example")
     assert evil.get("/").status_code == 400
     assert evil.post("/api/ask", json={"question": "¿Qué es un dato?"}).status_code == 400
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
 def test_local_hosts_are_accepted(host):
-    assert TestClient(api.app, base_url=f"http://{host}:8000").get("/").status_code == 200
+    client = TestClient(create_app(services=FakeServices()), base_url=f"http://{host}:8000")
+    assert client.get("/").status_code == 200
 
 
 # --------------------------------------------------------------------------- body size
@@ -118,26 +122,20 @@ def test_cross_site_text_plain_post_is_not_parsed(client, fake_pipeline):
     assert "access-control-allow-origin" not in r.headers
 
 
-def test_library_cleans_model_and_mcp_input(monkeypatch):
+def test_library_cleans_model_and_mcp_input():
     queries, read_ids = [], []
 
     class Retriever:
-        conn = None
-
         def retrieve(self, query, k, mode):
             queries.append(query)
 
-            class Result:
-                articles = []
+            return RetrievalResult(ranking=[])
 
-            return Result()
+        def get_articles(self, ids):
+            read_ids.extend(ids)
+            return {}
 
-    def get_articles(conn, ids):
-        read_ids.extend(ids)
-        return {}
-
-    monkeypatch.setattr(db, "get_articles", get_articles)
-    library = Library(Retriever())
+    library = Library(Retriever())  # type: ignore[arg-type]
     library.search("datos\x00 de salud")
     library.read(["RGPD-art-6\x00", "../../etc/passwd"])
     assert queries == ["datos de salud"]
@@ -150,10 +148,6 @@ def test_library_cleans_model_and_mcp_input(monkeypatch):
 
 
 def test_generation_errors_do_not_leak_internals(client, monkeypatch, caplog):
-    monkeypatch.setattr(api.db, "connect", lambda url: nullcontext(None))
-    monkeypatch.setattr(api, "_retriever", lambda conn: None)
-    monkeypatch.setattr(api, "_generator", lambda: None)
-
     def respond(*args, **kwargs):
         raise GenerationError(f"No se pudo conectar con {INTERNAL_URL}. ¿Está en marcha?")
 
@@ -166,14 +160,13 @@ def test_generation_errors_do_not_leak_internals(client, monkeypatch, caplog):
     assert INTERNAL_URL in caplog.text  # the operator still sees the cause
 
 
-@pytest.mark.parametrize("status", [429, 503, 504])
-def test_known_error_statuses_get_their_own_message(client, monkeypatch, status):
-    monkeypatch.setattr(api.db, "connect", lambda url: nullcontext(None))
-    monkeypatch.setattr(api, "_retriever", lambda conn: None)
-    monkeypatch.setattr(api, "_generator", lambda: None)
-
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [(RateLimited, 429), (ModelUnavailable, 503), (ConfigError, 503), (ModelTimeout, 504)],
+)
+def test_known_errors_get_their_own_status_and_message(client, monkeypatch, error, status):
     def respond(*args, **kwargs):
-        raise GenerationError(f"detalle interno {INTERNAL_URL}", status)
+        raise error(f"detalle interno {INTERNAL_URL}")
 
     monkeypatch.setattr(api, "respond", respond)
     r = client.post("/api/ask", json={"question": "¿Qué es un dato personal?"})
@@ -217,15 +210,12 @@ def test_page_only_links_to_the_boe(client):
 
 def test_unhandled_errors_still_get_security_headers_and_no_internals(monkeypatch):
     # Starlette's own 500 is built outside the middleware stack, without these headers.
-    monkeypatch.setattr(api.db, "connect", lambda url: nullcontext(None))
-    monkeypatch.setattr(api, "_retriever", lambda conn: None)
-    monkeypatch.setattr(api, "_generator", lambda: None)
-
     def respond(*args, **kwargs):
         raise KeyError("secret internal detail")
 
     monkeypatch.setattr(api, "respond", respond)
-    client = TestClient(api.app, base_url="http://127.0.0.1", raise_server_exceptions=False)
+    app = create_app(services=FakeServices())
+    client = TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False)
     r = client.post("/api/ask", json={"question": "¿Qué es un dato personal?"})
     assert r.status_code == 500
     assert r.json() == {"detail": "Error interno del servidor."}

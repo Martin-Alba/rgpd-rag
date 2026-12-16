@@ -20,16 +20,13 @@ import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Literal
 
-import psycopg
-
-from . import db
+from .config import RetrievalMode
+from .db import Database, Hit
 from .embeddings import Embedder
+from .models import Article
 from .reranking import Reranker
-from .sources import Article
 
-Mode = Literal["keyword", "dense", "hybrid", "rerank"]
 RRF_K = 60
 CANDIDATES = 40  # chunks requested from each retriever
 RERANK_CANDIDATES = 20  # from each retriever, for the cross-encoder
@@ -49,7 +46,7 @@ def rrf(rankings: list[list[str]], k: int = RRF_K) -> list[str]:
     return sorted(scores, key=lambda d: (-scores[d], d))
 
 
-def best_per_article(hits: list[db.Hit], scores: list[float]) -> list[str]:
+def best_per_article(hits: list[Hit], scores: list[float]) -> list[str]:
     """Sorts articles by the best score of any of their chunks."""
     best: dict[str, float] = {}
     for hit, score in zip(hits, scores, strict=True):
@@ -94,18 +91,17 @@ class RetrievalResult:
     dense: list[str] = field(default_factory=list)
     keyword: list[str] = field(default_factory=list)
     timings_ms: dict[str, float] = field(default_factory=dict)
+    mode: RetrievalMode = "dense"  # the mode actually used (rerank falls back to hybrid)
 
 
 class Retriever:
-    def __init__(
-        self, conn: psycopg.Connection, embedder: Embedder, reranker: Reranker | None = None
-    ):
-        self.conn = conn
+    def __init__(self, database: Database, embedder: Embedder, reranker: Reranker | None = None):
+        self.database = database
         self.embedder = embedder
         self.reranker = reranker
 
     def rank(
-        self, question: str, mode: Mode = "dense", use_references: bool = True
+        self, question: str, mode: RetrievalMode = "dense", use_references: bool = True
     ) -> RetrievalResult:
         """Ranks articles without loading them (also used by the evaluation)."""
         if mode == "rerank" and self.reranker is None:
@@ -118,13 +114,13 @@ class Retriever:
             timings[name] = (time.perf_counter() - t) * 1000
             return out
 
-        dense_hits: list[db.Hit] = []
-        keyword_hits: list[db.Hit] = []
+        dense_hits: list[Hit] = []
+        keyword_hits: list[Hit] = []
         if mode != "keyword":
             vector = timed("embedding", self.embedder.embed_query, question)
-            dense_hits = timed("dense", db.search_dense, self.conn, vector, CANDIDATES)
+            dense_hits = timed("dense", self.database.search_dense, vector, CANDIDATES)
         if mode != "dense":
-            keyword_hits = timed("keyword", db.search_keyword, self.conn, question, CANDIDATES)
+            keyword_hits = timed("keyword", self.database.search_keyword, question, CANDIDATES)
 
         dense = dedupe(h.article_id for h in dense_hits)
         keyword = dedupe(h.article_id for h in keyword_hits)
@@ -141,21 +137,27 @@ class Retriever:
                     for h in [*dense_hits[:RERANK_CANDIDATES], *keyword_hits[:RERANK_CANDIDATES]]
                 }.values()
             )
+            assert self.reranker is not None  # without one, the mode fell back to hybrid above
             scores = timed("rerank", self.reranker.scores, question, [h.text for h in pool])
             ranking = best_per_article(pool, scores)
 
-        referenced = db.existing_ids(self.conn, referenced_ids(question)) if use_references else []
+        referenced = self.database.existing_ids(referenced_ids(question)) if use_references else []
         return RetrievalResult(
             ranking=dedupe([*referenced, *ranking]),
             referenced=referenced,
             dense=dense,
             keyword=keyword,
             timings_ms=timings,
+            mode=mode,
         )
 
-    def retrieve(self, question: str, k: int, mode: Mode = "dense") -> RetrievalResult:
+    def retrieve(self, question: str, k: int, mode: RetrievalMode = "dense") -> RetrievalResult:
         result = self.rank(question, mode)
         top = result.ranking[:k]
-        by_id = db.get_articles(self.conn, top)
+        by_id = self.get_articles(top)
         result.articles = [by_id[i] for i in top if i in by_id]
         return result
+
+    def get_articles(self, ids: list[str]) -> dict[str, Article]:
+        """Articles by id (the ones that exist), for reading a reference directly."""
+        return self.database.get_articles(ids)

@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-from .sources import Article
-
-
-def tag(article: Article, index: int) -> str:
-    """Tag of paragraph `index` (0-based) of an article: `RGPD-art-33.1`."""
-    return f"{article.id}.{index + 1}"
+from .ids import tag
+from .models import Article
 
 
 def build_context(articles: list[Article]) -> str:

@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from rgpd_rag.generation import FALLBACK_BETA, build_request, parse_response
-from rgpd_rag.sources import Article
+from rgpd_rag.models import Article
 
 ART = Article(
     id="RGPD-art-33",
@@ -30,15 +30,15 @@ def test_request_sends_one_search_result_per_article_with_one_block_per_paragrap
 
 
 def _citation(**kw):
-    base = dict(
-        type="search_result_location",
-        source="RGPD-art-33",
-        title="t",
-        cited_text="1. En 72 horas.",
-        search_result_index=0,
-        start_block_index=0,
-        end_block_index=1,
-    )
+    base = {
+        "type": "search_result_location",
+        "source": "RGPD-art-33",
+        "title": "t",
+        "cited_text": "1. En 72 horas.",
+        "search_result_index": 0,
+        "start_block_index": 0,
+        "end_block_index": 1,
+    }
     return NS(**{**base, **kw})
 
 
@@ -70,13 +70,14 @@ def test_missing_api_key_becomes_a_clear_error(monkeypatch):
     import anthropic
     import pytest
 
-    from rgpd_rag.generation import MissingCredentials, answer_question
+    from rgpd_rag.errors import MissingCredentials
+    from rgpd_rag.generation import ClaudeGenerator
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
     client = anthropic.Anthropic(api_key=None)
     with pytest.raises(MissingCredentials):
-        answer_question(client, "claude-opus-5-5", "¿Plazo?", [ART])
+        ClaudeGenerator("claude-opus-5-5", client).answer("¿Plazo?", [ART])
 
 
 def test_full_round_trip_through_the_sdk_with_a_mocked_api():
@@ -140,15 +141,22 @@ def test_full_round_trip_through_the_sdk_with_a_mocked_api():
 
 
 @pytest.mark.parametrize(
-    ("failure", "status"),
-    [("timeout", 504), (529, 503), (503, 503), (500, 502)],
+    ("failure", "error"),
+    [
+        ("timeout", "ModelTimeout"),
+        (529, "ModelUnavailable"),
+        (503, "ModelUnavailable"),
+        (429, "RateLimited"),
+        (500, "GenerationError"),
+    ],
 )
-def test_claude_errors_keep_their_meaning(failure, status):
-    """A timeout is a 504 and an overloaded API a 503, not a generic 502."""
+def test_claude_errors_keep_their_meaning(failure, error):
+    """A timeout, an overloaded API or a rate limit each get their own error."""
     import anthropic
     import httpx2
 
-    from rgpd_rag.generation import ClaudeGenerator, GenerationError
+    from rgpd_rag.errors import GenerationError
+    from rgpd_rag.generation import ClaudeGenerator
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         if failure == "timeout":
@@ -162,4 +170,4 @@ def test_claude_errors_keep_their_meaning(failure, status):
     )
     with pytest.raises(GenerationError) as e:
         ClaudeGenerator("claude-opus-5-5", client).answer("¿Plazo?", [ART])
-    assert e.value.status_code == status
+    assert type(e.value).__name__ == error

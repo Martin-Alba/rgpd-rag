@@ -1,4 +1,5 @@
 from types import SimpleNamespace as NS
+from typing import ClassVar
 
 from rgpd_rag.evaluate import Question, evaluate, first_hit
 
@@ -10,7 +11,7 @@ def test_first_hit():
 
 class FakeRetriever:
     reranker = None
-    rankings = {"q1": ["x", "a"], "q2": ["b"], "q3": ["y", "z"]}
+    rankings: ClassVar[dict[str, list[str]]] = {"q1": ["x", "a"], "q2": ["b"], "q3": ["y", "z"]}
 
     def rank(self, question, mode, use_references=True):
         return NS(ranking=self.rankings.get(question, []))

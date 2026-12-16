@@ -3,9 +3,15 @@ import json
 import httpx
 import pytest
 
-from rgpd_rag.generation import GenerationError
+from rgpd_rag.errors import (
+    ConfigError,
+    GenerationError,
+    ModelTimeout,
+    ModelUnavailable,
+    RateLimited,
+)
+from rgpd_rag.models import Article
 from rgpd_rag.openai_compatible import OpenAICompatibleGenerator, build_context, parse_citations
-from rgpd_rag.sources import Article
 
 A33 = Article(
     id="RGPD-art-33",
@@ -138,7 +144,7 @@ def test_out_of_memory_on_the_server_gives_an_actionable_message():
 
     with pytest.raises(GenerationError, match="sin memoria") as e:
         _generator(handler).answer("¿Plazo?", [A33])
-    assert e.value.status_code == 502
+    assert type(e.value) is GenerationError
 
 
 def test_server_not_running_is_a_clear_error():
@@ -150,9 +156,8 @@ def test_server_not_running_is_a_clear_error():
 
 
 def test_missing_model_name_is_rejected_up_front():
-    with pytest.raises(GenerationError, match="LLM_MODEL") as e:
+    with pytest.raises(ConfigError, match="LLM_MODEL"):
         OpenAICompatibleGenerator("http://llm.test/v1", "")
-    assert e.value.status_code == 503
 
 
 def test_article_level_tags_are_dropped_and_reported():
@@ -164,13 +169,20 @@ def test_article_level_tags_are_dropped_and_reported():
 
 
 @pytest.mark.parametrize(
-    ("status", "status_out"), [(429, 429), (503, 503), (504, 504), (500, 502), (400, 502)]
+    ("status", "error"),
+    [
+        (429, RateLimited),
+        (503, ModelUnavailable),
+        (504, ModelTimeout),
+        (500, GenerationError),
+        (400, GenerationError),
+    ],
 )
-def test_server_status_codes_keep_their_meaning(status, status_out):
+def test_server_status_codes_keep_their_meaning(status, error):
     gen = _generator(lambda r: httpx.Response(status, json={"error": {"message": "x"}}))
     with pytest.raises(GenerationError) as e:
         gen.answer("¿?", [A33])
-    assert e.value.status_code == status_out
+    assert type(e.value) is error
 
 
 @pytest.mark.parametrize(

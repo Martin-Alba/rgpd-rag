@@ -85,6 +85,7 @@ claude mcp add rgpd -- uv --directory /path/to/rgpd-rag run rgpd-rag mcp
 - **`mcp` SDK 2.x (`MCPServer`).** In 2.x, `FastMCP` was renamed to `MCPServer`.
 - **Read-only tools** (`read_only_hint`): the client can use that hint to skip asking for confirmation.
 - **Startup and first call:** the PostgreSQL connection and the embedding model are loaded on the first call. The server connects in about 3 s, the first search takes about 6 s (model load) and later ones are immediate.
+- **Database restarts:** reads go through a connection pool that checks each connection when it's borrowed, so after a PostgreSQL restart the next call just works; the server doesn't need restarting.
 - **Nothing on stdout:** it's the protocol channel. Logs go to stderr.
 - **Tests:** the tests connect a real MCP client to the server in the same process (`tests/test_mcp_server.py`). It was also tested over stdio with the real database.
 

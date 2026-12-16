@@ -10,15 +10,14 @@ The prompts, tools and tool output stay in Spanish, like the corpus and the answ
 
 from __future__ import annotations
 
-import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any
 
-from .context import build_context, tag
-from .coverage import is_normative
-from .library import Library, format_read, format_search, normalize_id
-from .sources import Article
+from .context import build_context
+from .ids import article_id, find_tags, is_recital, normalize_id, paragraph_index
+from .library import ArticleSource, format_read, format_search
+from .models import AgentModel, Article, ToolCall
 
 MAX_READ_PER_CALL = 4
 MAX_CHOSEN = 6
@@ -115,32 +114,6 @@ la regla vacía: es mejor que elegir artículos que no responden."""
 
 
 @dataclass
-class ToolCall:
-    id: str
-    name: str
-    args: dict[str, Any]
-
-
-class AgentSession(Protocol):
-    """Conversation with tools. Each provider implements it in its own format."""
-
-    input_tokens: int
-    output_tokens: int
-
-    def next(self) -> tuple[str, list[ToolCall]]: ...
-
-    def add_results(self, results: list[tuple[ToolCall, str]]) -> None: ...
-
-    def add_user(self, text: str) -> None: ...
-
-
-class AgentLLM(Protocol):
-    model: str
-
-    def agent_session(self, system: str, user: str, tools: list[dict]) -> AgentSession: ...
-
-
-@dataclass
 class Step:
     tool: str
     args: dict[str, Any]
@@ -186,8 +159,8 @@ def first_message(question: str, initial: list[Article], hint: str) -> str:
 class Researcher:
     def __init__(
         self,
-        library: Library,
-        llm: AgentLLM,
+        library: ArticleSource,
+        llm: AgentModel,
         max_steps: int = 6,
         max_read_chars: int = MAX_READ_CHARS,
         patience: int = PATIENCE,
@@ -322,16 +295,16 @@ class Researcher:
 
     def _finish(self, args: dict, read: dict[str, Article], steps: list[Step]) -> Research:
         raw_rule = str(args.get("regla") or "")
-        tags = rule_tags(raw_rule)
+        tags = find_tags(raw_rule)
         chosen_ids = [normalize_id(i) for i in _as_list(args.get("articulos"))]
-        valid_tags = {tag(a, i) for a in read.values() for i in range(len(a.paragraphs))}
-        grounded_tags = [t for t in tags if t in valid_tags and is_normative(t)]
+        valid_tags = paragraph_index(read.values())
+        grounded_tags = [t for t in tags if t in valid_tags and not is_recital(t)]
         grounded = bool(grounded_tags)
         rule = grounded_tags[0] if grounded else ""
 
         chosen = [read[i] for i in dict.fromkeys(chosen_ids) if i in read]
         if grounded:  # the rule's articles go first, even if the agent didn't choose them
-            rule_articles = [read[normalize_id(t)] for t in dict.fromkeys(grounded_tags)]
+            rule_articles = [read[article_id(t)] for t in grounded_tags]
             rule_articles = list({a.id: a for a in rule_articles}.values())
             chosen = rule_articles + [a for a in chosen if a not in rule_articles]
         missing = str(args.get("falta") or "").strip()
@@ -345,9 +318,6 @@ class Researcher:
         )
 
 
-_RULE_TAG = re.compile(r"(?:RGPD|LOPDGDD)-[A-Za-z0-9-]+\.\d+")
-
-
 def _as_list(value: Any) -> list[str]:
     """A list argument as the model sent it: a list, a single string, or something unusable."""
     if isinstance(value, str):
@@ -355,8 +325,3 @@ def _as_list(value: Any) -> list[str]:
     if isinstance(value, list | tuple):
         return [str(v) for v in value]
     return []
-
-
-def rule_tags(text: str) -> list[str]:
-    """Paragraph tags in the `regla` text: "[RGPD-art-9.1], RGPD-art-9.2" → both."""
-    return list(dict.fromkeys(_RULE_TAG.findall(text)))

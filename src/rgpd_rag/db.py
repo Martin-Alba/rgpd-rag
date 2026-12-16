@@ -3,31 +3,45 @@
 - Semantic search: HNSW index on the embedding (cosine distance).
 - Keyword search: tsvector with the 'spanish' dictionary (stems and removes stopwords).
 - Metadata: the articles table lets us look up "el artículo 9 del RGPD" without vectors.
+
+Reads go through `Database`, a connection pool: each query borrows a connection only while it
+runs, so a request doesn't hold one while the model writes the answer (30–60 s with a local
+model). Indexing uses a single connection (`connect`), and it's the only place with DDL.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import NamedTuple
 
 import psycopg
 from pgvector.psycopg import register_vector
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from .chunking import Chunk
-from .sources import Article
+from .errors import DatabaseError
+from .models import Article
+
+
+def _register_vector(conn: psycopg.Connection) -> None:
+    """Teaches psycopg the `vector` type, if the extension exists (not yet before indexing)."""
+    with suppress(psycopg.ProgrammingError):
+        register_vector(conn)
 
 
 @contextmanager
 def connect(database_url: str) -> Iterator[psycopg.Connection]:
+    """A single connection, for indexing."""
     with psycopg.connect(database_url, autocommit=True) as conn:
-        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-        register_vector(conn)
+        _register_vector(conn)
         yield conn
 
 
 def create_schema(conn: psycopg.Connection, dimension: int) -> None:
+    conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    register_vector(conn)
     conn.execute(
         f"""
         DROP TABLE IF EXISTS lexeme_stats;
@@ -186,3 +200,65 @@ def existing_ids(conn: psycopg.Connection, ids: list[str]) -> list[str]:
     rows = conn.execute("SELECT id FROM articles WHERE id = ANY(%s)", (ids,)).fetchall()
     found = {r[0] for r in rows}
     return [i for i in ids if i in found]
+
+
+class Database:
+    """Read access to the indexed corpus, through a connection pool."""
+
+    def __init__(self, pool: ConnectionPool):
+        self.pool = pool
+
+    @classmethod
+    def open(cls, database_url: str, max_size: int = 10, timeout: float = 10) -> Database:
+        pool = ConnectionPool(
+            database_url,
+            min_size=1,
+            max_size=max_size,
+            kwargs={"autocommit": True},
+            configure=_register_vector,
+            # Checked when borrowed: after a PostgreSQL restart, broken connections are
+            # replaced instead of failing the next query.
+            check=ConnectionPool.check_connection,
+            open=False,
+        )
+        pool.open()
+        try:
+            pool.wait(timeout)
+        except PoolTimeout as e:
+            pool.close()
+            raise DatabaseError(
+                "No se puede conectar con la base de datos (DATABASE_URL). ¿Está en marcha? "
+                "Con Docker: docker compose up -d"
+            ) from e
+        return cls(pool)
+
+    def close(self) -> None:
+        self.pool.close()
+
+    @contextmanager
+    def connection(self) -> Iterator[psycopg.Connection]:
+        try:
+            with self.pool.connection() as conn:
+                yield conn
+        except (psycopg.OperationalError, PoolTimeout) as e:
+            raise DatabaseError("Error de conexión con la base de datos.") from e
+
+    def indexed_model(self) -> str | None:
+        with self.connection() as conn:
+            return indexed_model(conn)
+
+    def search_dense(self, vector: list[float], limit: int) -> list[Hit]:
+        with self.connection() as conn:
+            return search_dense(conn, vector, limit)
+
+    def search_keyword(self, query: str, limit: int) -> list[Hit]:
+        with self.connection() as conn:
+            return search_keyword(conn, query, limit)
+
+    def get_articles(self, ids: list[str]) -> dict[str, Article]:
+        with self.connection() as conn:
+            return get_articles(conn, ids)
+
+    def existing_ids(self, ids: list[str]) -> list[str]:
+        with self.connection() as conn:
+            return existing_ids(conn, ids)

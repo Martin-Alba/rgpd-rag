@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .sources import Article
+from .models import Article
 
 MAX_CHARS = 1200
 

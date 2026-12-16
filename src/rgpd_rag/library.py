@@ -7,66 +7,38 @@ text meant for a model: `buscar` (search) only ids and titles (to keep the conte
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
+from typing import Protocol
 
-from . import db
+from .config import RetrievalMode
 from .context import build_context
+from .ids import normalize_id
+from .models import Article
 from .retrieval import Retriever
-from .security import clean_text
-from .sources import Article
-
-# An id as the corpus writes it, in any case, optionally as a paragraph tag:
-# RGPD-art-6, rgpd-cons-46, LOPDGDD-DA-17, LOPDGDD-art-53-bis, [RGPD-art-6.1], LOPDGDD-dd.
-_ID = re.compile(
-    r"(rgpd|lopdgdd)-(art|cons|da|df|dt|dd)(?:-(\d+))?(?:-(bis|ter|quater))?(?:\.\d+)?",
-    re.IGNORECASE,
-)
-_PROVISIONS = {"adicional": "da", "transitoria": "dt", "final": "df", "derogatoria": "dd"}
-_PROVISION = re.compile(
-    r"disposici[oó]n\s+(adicional|transitoria|final|derogatoria)\s+(?:(\d+)|única\b)"
-)
-_RECITAL = re.compile(r"considerandos?\s+(\d+)")
-_ARTICLE = re.compile(r"\b(?:art[íi]culos?|arts?\.?)\s*(\d+)(?:\s*(bis|ter|quater)\b)?")
-_LAW_NUMBER = re.compile(r"\d+/\d+")  # "3/2018", "2016/679": the law's own number
+from .text import clean_text
 
 
-def normalize_id(ref: str) -> str:
-    """Turns "RGPD art. 6", "artículo 53 bis LOPDGDD" or "[RGPD-art-6.1]" into an id.
+class ArticleSource(Protocol):
+    """What the agent and the MCP server need: search the corpus and read articles."""
 
-    When the reference is ambiguous it comes back unchanged, so it shows up as "not found"
-    instead of pointing to a different article.
-    """
-    text = ref.strip().strip("[]`'\" ")
-    if m := _ID.fullmatch(text):
-        law, kind, number, suffix = m.groups()
-        return "-".join(p for p in (law.upper(), kind.lower(), number, suffix) if p)
-    low = text.lower()
-    if "lopd" in low or "ley orgánica" in low:
-        law = "LOPDGDD"
-    elif any(w in low for w in ("rgpd", "gdpr", "reglamento")):
-        law = "RGPD"
-    else:
-        return text
-    if m := _PROVISION.search(low):
-        kind = _PROVISIONS[m.group(1)]
-        return f"{law}-{kind}-{m.group(2)}" if m.group(2) else f"{law}-{kind}"
-    if m := _RECITAL.search(low):
-        return f"{law}-cons-{m.group(1)}"
-    if m := _ARTICLE.search(low):
-        return f"{law}-art-{m.group(1)}" + (f"-{m.group(2)}" if m.group(2) else "")
-    numbers = re.findall(r"\d+", _LAW_NUMBER.sub("", low))
-    return f"{law}-art-{numbers[0]}" if len(numbers) == 1 else text
+    def search(self, query: str, k: int = 6) -> list[Article]: ...
+
+    def read(self, refs: Iterable[str]) -> tuple[list[Article], list[str]]: ...
 
 
 class Library:
-    """Search and read over the database.
+    """Search and read over the database (an `ArticleSource`).
 
     `exclude` hides articles on purpose: the evaluation uses it to simulate the search not
     finding them and to check that the agent doesn't settle for others.
     """
 
-    def __init__(self, retriever: Retriever, mode: str = "dense", exclude: Iterable[str] = ()):
+    def __init__(
+        self,
+        retriever: Retriever,
+        mode: RetrievalMode = "dense",
+        exclude: Iterable[str] = (),
+    ):
         self.retriever = retriever
         self.mode = mode
         self.exclude = set(exclude)
@@ -83,7 +55,7 @@ class Library:
         refs = [clean_text(ref) for ref in refs]
         pairs = list(dict.fromkeys((ref, normalize_id(ref)) for ref in refs))
         wanted = [i for _, i in pairs if i not in self.exclude]
-        found = db.get_articles(self.retriever.conn, list(dict.fromkeys(wanted)))
+        found = self.retriever.get_articles(list(dict.fromkeys(wanted)))
         articles = list({i: found[i] for _, i in pairs if i in found}.values())
         missing = [ref for ref, i in pairs if i not in found]
         return articles, missing

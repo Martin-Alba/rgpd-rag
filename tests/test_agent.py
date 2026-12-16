@@ -3,12 +3,12 @@ import json
 import httpx
 import pytest
 
-from rgpd_rag import library as library_module
-from rgpd_rag.agent import Researcher, ToolCall, rule_tags
-from rgpd_rag.generation import Answer, Citation, GenerationError, Segment
-from rgpd_rag.library import Library, format_read, format_search, normalize_id
+from rgpd_rag.agent import Researcher
+from rgpd_rag.errors import ConfigError
+from rgpd_rag.ids import normalize_id
+from rgpd_rag.library import Library, format_read, format_search
+from rgpd_rag.models import Answer, Article, Citation, Segment, ToolCall
 from rgpd_rag.pipeline import only_recitals, respond
-from rgpd_rag.sources import Article
 
 
 def art(id_: str, *paragraphs: str) -> Article:
@@ -28,7 +28,9 @@ CORPUS = {
 }
 
 
-class FakeLibrary(Library):
+class FakeLibrary:
+    """An `ArticleSource` over the small CORPUS above."""
+
     def __init__(self, exclude=()):
         self.exclude = set(exclude)
         self.searches = []
@@ -76,46 +78,6 @@ class LLM:
         self.first_message = user
         assert {t["name"] for t in tools} == {"buscar", "leer", "terminar"}
         return self.session
-
-
-@pytest.mark.parametrize(
-    ("ref", "expected"),
-    [
-        ("RGPD-art-6", "RGPD-art-6"),
-        ("[RGPD-art-6.1]", "RGPD-art-6"),
-        ("RGPD art. 6", "RGPD-art-6"),
-        ("artículo 53 bis LOPDGDD", "LOPDGDD-art-53-bis"),
-        ("considerando 40 del Reglamento", "RGPD-cons-40"),
-        ("LOPDGDD-da-17", "LOPDGDD-da-17"),
-        ("algo raro", "algo raro"),
-        # Any case, and other kinds of provisions: never a different article.
-        ("rgpd-cons-46", "RGPD-cons-46"),
-        ("LOPDGDD-DA-17", "LOPDGDD-da-17"),
-        ("[LOPDGDD-art-53-bis.2]", "LOPDGDD-art-53-bis"),
-        ("disposición adicional 17 LOPDGDD", "LOPDGDD-da-17"),
-        ("disposición derogatoria única de la LOPDGDD", "LOPDGDD-dd"),
-        ("art.9 RGPD", "RGPD-art-9"),
-        # The law's own number ("3/2018", "2016/679") is not the article.
-        ("Ley Orgánica 3/2018, artículo 7", "LOPDGDD-art-7"),
-        ("Reglamento (UE) 2016/679, artículo 6", "RGPD-art-6"),
-        # Ambiguous: left unchanged, so it shows up as "not found".
-        ("Ley Orgánica 3/2018", "Ley Orgánica 3/2018"),
-        (
-            "disposición adicional decimoséptima LOPDGDD",
-            "disposición adicional decimoséptima LOPDGDD",
-        ),
-    ],
-)
-def test_normalize_id(ref, expected):
-    assert normalize_id(ref) == expected
-
-
-def test_rule_tags_accepts_several():
-    assert rule_tags("[RGPD-art-9.1], RGPD-art-9.2 y LOPDGDD-da-17.1") == [
-        "RGPD-art-9.1",
-        "RGPD-art-9.2",
-        "LOPDGDD-da-17.1",
-    ]
 
 
 def test_formatting_for_the_model():
@@ -216,15 +178,15 @@ def test_hidden_articles_cannot_be_read_by_the_agent():
     assert "No encontrados: RGPD-art-6" in llm.session.results[0][0][1]
 
 
-def test_library_read_goes_to_the_database(monkeypatch):
+def test_library_reads_through_the_retriever():
     seen = {}
 
-    def fake_get_articles(conn, ids):
-        seen["ids"] = ids
-        return {i: CORPUS[i] for i in ids if i in CORPUS}
+    class Retriever:
+        def get_articles(self, ids):
+            seen["ids"] = ids
+            return {i: CORPUS[i] for i in ids if i in CORPUS}
 
-    monkeypatch.setattr(library_module.db, "get_articles", fake_get_articles)
-    lib = Library(type("R", (), {"conn": None})(), exclude={"RGPD-art-9"})
+    lib = Library(Retriever(), exclude={"RGPD-art-9"})  # type: ignore[arg-type]
     found, missing = lib.read(["RGPD art. 6", "RGPD-art-9", "RGPD-art-6.2"])
     assert seen["ids"] == ["RGPD-art-6"]
     assert [a.id for a in found] == ["RGPD-art-6"] and missing == ["RGPD-art-9"]
@@ -285,7 +247,7 @@ def test_pipeline_modes():
     gen = PipelineGen("SUFICIENTE: no\nFALTA: el art. 6", [])
     r = respond("¿?", FakeLibrary(), gen, agent="off")
     assert r.answer.insufficient and r.research is None and "art. 6" in r.answer.text
-    with pytest.raises(GenerationError, match="AGENT"):
+    with pytest.raises(ConfigError, match="AGENT"):
         respond("¿?", FakeLibrary(), gen, agent="siempre")
 
 

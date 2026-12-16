@@ -14,10 +14,12 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict
 from pathlib import Path
 
 import httpx
+
+from .models import Article
 
 RGPD_ID = "DOUE-L-2016-80807"
 LOPDGDD_ID = "BOE-A-2018-16673"
@@ -33,28 +35,6 @@ _SKIP_CLASSES = {"cita_con_pleca", "nota_pie", "nota_pie_2", "firma_rey", "firma
 _FOOTNOTE_REF = re.compile(r"\s\(\d{1,2}\)(?=[\s,.;:)]|$)")
 _ARTICLE_HEADING = re.compile(r"^Artículo\s+(\d+)\s*(?:\.\s*(.*))?$")
 _RECITAL_START = re.compile(r"^(\d{1,3})\.\s+(.*)$")
-
-
-@dataclass
-class Article:
-    """A citable unit: article, recital or provision."""
-
-    id: str  # stable, e.g. "RGPD-art-9", "RGPD-cons-47", "LOPDGDD-da-2"
-    law: str  # "RGPD" | "LOPDGDD"
-    kind: str  # "articulo" | "considerando" | "disposicion"
-    number: str  # "9", "47", "adicional primera"...
-    heading: str  # "Artículo 9. Tratamiento de categorías especiales de datos personales."
-    context: str  # chapter / title it belongs to
-    url: str
-    paragraphs: list[str] = field(default_factory=list)
-
-    @property
-    def title(self) -> str:
-        return f"{self.law} · {self.heading}"
-
-    @property
-    def text(self) -> str:
-        return "\n".join(self.paragraphs)
 
 
 def clean(text: str) -> str:

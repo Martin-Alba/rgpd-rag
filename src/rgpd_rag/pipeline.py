@@ -12,17 +12,14 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Literal
 
 from .agent import Research, Researcher
-from .context import tag
-from .coverage import Coverage, insufficient_answer, is_normative, parse_coverage
-from .generation import Answer, GenerationError
-from .library import Library
-from .sources import Article
-
-AgentMode = Literal["off", "fallback", "always"]
-AGENT_MODES = ("off", "fallback", "always")
+from .config import AGENT_MODES, AgentMode
+from .coverage import Coverage, insufficient_answer, parse_coverage
+from .errors import ConfigError
+from .ids import is_recital, paragraph_index
+from .library import ArticleSource
+from .models import LLM, Answer, Article
 
 
 @dataclass
@@ -39,22 +36,21 @@ class Response:
 def only_recitals(answer: Answer) -> bool:
     """The answer cites something, but only recitals (they explain the rule, they don't set it)."""
     cited = answer.cited_ids
-    return bool(cited) and not any(is_normative(f"{i}.1") for i in cited)
+    return bool(cited) and all(is_recital(i) for i in cited)
 
 
 def respond(
     question: str,
-    library: Library,
-    generator,
+    library: ArticleSource,
+    generator: LLM,
+    *,
     k: int = 6,
     check: bool = True,
     agent: AgentMode = "fallback",
     max_steps: int = 6,
 ) -> Response:
     if agent not in AGENT_MODES:
-        raise GenerationError(
-            f"AGENT={agent!r} no es válido. Opciones: {', '.join(AGENT_MODES)}.", 503
-        )
+        raise ConfigError(f"AGENT={agent!r} no es válido. Opciones: {', '.join(AGENT_MODES)}.")
     timings: dict[str, float] = {}
 
     def timed(name, fn, *args):
@@ -72,7 +68,7 @@ def respond(
         if not check:
             response.answer = timed("generation", generator.answer, question, initial)
             return response
-        valid = {tag(a, i) for a in initial for i in range(len(a.paragraphs))}
+        valid = set(paragraph_index(initial))
         coverage = timed("check", lambda: parse_coverage(generator.check(question, initial), valid))
         response.coverage = coverage
         if coverage.sufficient:

@@ -22,6 +22,10 @@ class Reranker:
     def __init__(self, model_name: str):
         self.model_name = model_name
 
+    def load(self) -> None:
+        """Loads the model now instead of on first use (a server does it at startup)."""
+        _model(self.model_name)
+
     def scores(self, question: str, texts: list[str]) -> list[float]:
         if not texts:
             return []

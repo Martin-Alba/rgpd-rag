@@ -22,11 +22,18 @@ class Embedder:
         self.model_name = model_name
         self._needs_prefix = "e5" in model_name.lower()
 
+    def load(self) -> None:
+        """Loads the model now instead of on first use (a server does it at startup)."""
+        _model(self.model_name)
+
     @property
     def dimension(self) -> int:
         model = _model(self.model_name)
         getter = getattr(model, "get_embedding_dimension", None)  # sentence-transformers >= 5
-        return getter() if getter else model.get_sentence_embedding_dimension()
+        dimension = getter() if getter else model.get_sentence_embedding_dimension()
+        if dimension is None:
+            raise RuntimeError(f"{self.model_name} doesn't report its embedding dimension.")
+        return int(dimension)
 
     def _encode(self, texts: list[str], prefix: str) -> list[list[float]]:
         if self._needs_prefix:

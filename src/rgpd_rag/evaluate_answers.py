@@ -26,14 +26,16 @@ from __future__ import annotations
 import re
 import statistics
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
+from .agent import Research
+from .config import AgentMode
+from .errors import GenerationError
 from .evaluate import Question
-from .generation import Answer, GenerationError
-from .library import Library
-from .pipeline import AgentMode, Response, respond
-from .providers import Generator
-from .retrieval import Retriever
+from .library import ArticleSource
+from .models import LLM, Answer
+from .pipeline import Response, respond
 
 
 @dataclass
@@ -60,8 +62,16 @@ class AnswerResult:
         return any(e in self.initial_ids for e in self.question.expected)
 
     @property
+    def research(self) -> Research | None:
+        return self.response.research if self.response else None
+
+    @property
     def agent_used(self) -> bool:
-        return bool(self.response and self.response.research)
+        return self.research is not None
+
+    @property
+    def timings_ms(self) -> dict[str, float]:
+        return self.response.timings_ms if self.response else {}
 
     @property
     def insufficient(self) -> bool:
@@ -77,26 +87,38 @@ class AnswerResult:
 
 
 def evaluate_answers(
-    retriever: Retriever,
-    generator: Generator,
+    library_for: Callable[[Iterable[str]], ArticleSource],
+    generator: LLM,
     questions: list[Question],
+    *,
     k: int,
-    mode: str = "dense",
     check: bool = True,
     without_expected: bool = False,
     agent: AgentMode = "fallback",
     max_steps: int = 6,
-    progress=print,
+    progress: Callable[[str], object] = print,
 ) -> list[AnswerResult]:
+    """Answers every question and records what happened.
+
+    `library_for(exclude)` gives the search/read source with those articles hidden.
+    """
     results = []
     for n, q in enumerate(questions, start=1):
         # Without the expected articles: they are hidden from the initial search and also from
         # the agent's tools. The right outcome is then "not enough".
-        library = Library(retriever, mode, q.expected if without_expected else ())
+        library = library_for(q.expected if without_expected else ())
         r = AnswerResult(q, [])
         t = time.perf_counter()
         try:
-            r.response = respond(q.question, library, generator, k, check, agent, max_steps)
+            r.response = respond(
+                q.question,
+                library,
+                generator,
+                k=k,
+                check=check,
+                agent=agent,
+                max_steps=max_steps,
+            )
             r.answer = r.response.answer
             r.initial_ids = [a.id for a in r.response.initial]
             r.context_ids = [a.id for a in r.response.articles]
@@ -132,7 +154,8 @@ def summary(results: list[AnswerResult]) -> dict:
     valid = sum(r.valid_citations for r in ok)
     invalid = sum(r.invalid_citations for r in ok)
     times = [r.seconds for r in ok]
-    checks = [r.response.timings_ms["check"] / 1000 for r in ok if "check" in r.response.timings_ms]
+    checks = [r.timings_ms["check"] / 1000 for r in ok if "check" in r.timings_ms]
+    research = [r.research for r in with_agent if r.research]
 
     def share(group, condition):
         return sum(1 for r in group if condition(r)) / len(group) if group else None
@@ -158,12 +181,8 @@ def summary(results: list[AnswerResult]) -> dict:
             1 for r in unreachable if not r.insufficient and not r.cites_expected
         ),
         "agent_used": len(with_agent),
-        "agent_with_rule": sum(1 for r in with_agent if r.response.research.sufficient),
-        "agent_median_s": (
-            statistics.median(r.response.research.seconds for r in with_agent)
-            if with_agent
-            else None
-        ),
+        "agent_with_rule": sum(1 for x in research if x.sufficient),
+        "agent_median_s": (statistics.median(x.seconds for x in research) if research else None),
         "check_median_s": statistics.median(checks) if checks else None,
         "latency_median_s": statistics.median(times) if times else 0.0,
         "latency_max_s": max(times) if times else 0.0,
@@ -236,11 +255,9 @@ def to_markdown(
         if r.response and r.response.discarded:
             lines.append("Initial answer discarded: it only cited recitals.")
             lines.append("")
-        if r.agent_used:
+        if r.research:
             lines.append("Agent:")
-            lines.extend(
-                f"- `{st.tool}` {_args(st.args)} → {st.result}" for st in r.response.research.steps
-            )
+            lines.extend(f"- `{st.tool}` {_args(st.args)} → {st.result}" for st in r.research.steps)
             lines.append("")
         if r.error:
             lines.append(f"> Error: {r.error}")

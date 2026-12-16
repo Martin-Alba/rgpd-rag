@@ -4,13 +4,15 @@ from pathlib import Path
 import pytest
 
 from rgpd_rag.config import Settings
+from rgpd_rag.errors import ConfigError, GenerationError
 from rgpd_rag.evaluate import Question
 from rgpd_rag.evaluate_answers import evaluate_answers, report_name, summary, to_markdown
-from rgpd_rag.generation import Answer, Citation, ClaudeGenerator, GenerationError, Segment
+from rgpd_rag.generation import ClaudeGenerator
+from rgpd_rag.library import Library
+from rgpd_rag.models import Answer, Article, Citation, Segment
 from rgpd_rag.openai_compatible import OpenAICompatibleGenerator
 from rgpd_rag.providers import make_generator, model_name
 from rgpd_rag.retrieval import RetrievalResult
-from rgpd_rag.sources import Article
 
 SETTINGS = Settings(
     database_url="",
@@ -37,7 +39,7 @@ def test_provider_selection():
     local = replace(SETTINGS, llm_provider="openai-compatible")
     assert isinstance(make_generator(local), OpenAICompatibleGenerator)
     assert model_name(local) == "qwen-test"
-    with pytest.raises(GenerationError, match="no es válido"):
+    with pytest.raises(ConfigError, match="no es válido"):
         make_generator(replace(SETTINGS, llm_provider="gpt"))
 
 
@@ -68,6 +70,10 @@ class FakeGenerator:
         return Answer([Segment("Respuesta", [cit])], "fake", invalid_citations=["RGPD-art-99.1"])
 
 
+def _library(exclude=()):
+    return Library(FakeRetriever(), "dense", exclude)
+
+
 def test_answer_eval_separates_retrieval_misses_from_model_misses():
     questions = [
         Question("nos han hackeado", ["RGPD-art-33"]),  # in context and cited
@@ -75,7 +81,7 @@ def test_answer_eval_separates_retrieval_misses_from_model_misses():
         Question("provoca un error", ["RGPD-art-5"]),
     ]
     results = evaluate_answers(
-        FakeRetriever(),
+        _library,
         FakeGenerator(),
         questions,
         k=6,
@@ -99,9 +105,9 @@ def test_check_metrics_and_removing_expected_articles():
         Question("nos han hackeado", ["RGPD-art-33"]),
         Question("¿mi jefe?", ["RGPD-art-88"]),
     ]
-    quiet = dict(progress=lambda *_: None, agent="off")
+    quiet = {"progress": lambda *_: None, "agent": "off"}
 
-    normal = evaluate_answers(FakeRetriever(), FakeGenerator(), questions, k=6, **quiet)
+    normal = evaluate_answers(_library, FakeGenerator(), questions, k=6, **quiet)
     s = summary(normal)
     assert s["alarm_with_expected"] == 0.0  # 33 was there: no false alarm
     assert s["alarm_without_expected"] == 1.0  # 88 wasn't there: detected
@@ -109,7 +115,7 @@ def test_check_metrics_and_removing_expected_articles():
     assert s["answered"] == 1
 
     removed = evaluate_answers(
-        FakeRetriever(), FakeGenerator(), questions, k=6, without_expected=True, **quiet
+        _library, FakeGenerator(), questions, k=6, without_expected=True, **quiet
     )
     assert "RGPD-art-33" not in removed[0].context_ids
     assert all(r.insufficient for r in removed)
@@ -129,7 +135,7 @@ def test_refusals_are_not_counted_as_errors():
             return Answer([], "fake", refused=True)
 
     results = evaluate_answers(
-        FakeRetriever(),
+        _library,
         Refuses(),
         [Question("nos han hackeado", ["RGPD-art-33"]), Question("¿y esto?", ["RGPD-art-5"])],
         k=6,

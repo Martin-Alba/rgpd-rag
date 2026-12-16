@@ -10,11 +10,21 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 
 import anthropic
+from anthropic.types import MessageParam, ToolParam
 
-from .sources import Article
+from .context import build_context
+from .coverage import CHECK_INSTRUCTION
+from .errors import (
+    ConfigError,
+    GenerationError,
+    MissingCredentials,
+    ModelTimeout,
+    ModelUnavailable,
+    RateLimited,
+)
+from .models import Answer, Article, Citation, Segment, ToolCall
 
 SYSTEM_PROMPT = """\
 Respondes preguntas sobre protección de datos en España a partir de los artículos del \
@@ -30,45 +40,6 @@ avisa de que esto no es asesoramiento jurídico; no lo repitas."""
 # Server-side fallbacks: if a safety classifier refuses the request, the API retries it
 # with the fallback model Anthropic recommends, within the same call.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-
-
-@dataclass
-class Citation:
-    article_id: str
-    title: str
-    cited_text: str
-    start_block: int
-    end_block: int
-
-
-@dataclass
-class Segment:
-    text: str
-    citations: list[Citation] = field(default_factory=list)
-
-
-@dataclass
-class Answer:
-    segments: list[Segment]
-    model: str
-    refused: bool = False
-    input_tokens: int = 0
-    output_tokens: int = 0
-    # Citations the model wrote that don't match any paragraph sent. Always empty with Claude
-    # (the API builds the citations); with local models they are discarded here.
-    invalid_citations: list[str] = field(default_factory=list)
-    # The pre-check (coverage.py) found the articles aren't enough: no answer was generated
-    # and `missing` explains what is missing.
-    insufficient: bool = False
-    missing: str = ""
-
-    @property
-    def text(self) -> str:
-        return "".join(s.text for s in self.segments)
-
-    @property
-    def cited_ids(self) -> list[str]:
-        return list(dict.fromkeys(c.article_id for s in self.segments for c in s.citations))
 
 
 def build_search_results(articles: list[Article]) -> list[dict]:
@@ -130,26 +101,18 @@ def parse_response(response) -> Answer:
     return answer
 
 
-class GenerationError(RuntimeError):
-    """Failure while generating the answer, with the HTTP status the API should return."""
-
-    def __init__(self, message: str, status_code: int = 502):
-        super().__init__(message)
-        self.status_code = status_code
-
-
-class MissingCredentials(GenerationError):
-    """No Claude API key is configured."""
-
-    def __init__(self, message: str):
-        super().__init__(message, 503)
-
-
 def answer_question(
     client: anthropic.Anthropic, model: str, question: str, articles: list[Article]
 ) -> Answer:
+    response = client.beta.messages.create(**build_request(model, question, articles))
+    return parse_response(response)
+
+
+@contextmanager
+def claude_errors() -> Iterator[None]:
+    """Translates Anthropic SDK errors into this package's errors (errors.py)."""
     try:
-        response = client.beta.messages.create(**build_request(model, question, articles))
+        yield
     except TypeError as e:
         # Without ANTHROPIC_API_KEY, the SDK fails with a TypeError while building headers.
         if "authentication" in str(e).lower():
@@ -157,33 +120,17 @@ def answer_question(
                 "Falta la clave de la API de Claude: define ANTHROPIC_API_KEY (ver .env.example)."
             ) from e
         raise
-    return parse_response(response)
-
-
-@contextmanager
-def claude_errors() -> Iterator[None]:
-    """Translates Anthropic SDK errors into `GenerationError`."""
-    try:
-        yield
-    except TypeError as e:
-        if "authentication" in str(e).lower():
-            raise MissingCredentials(
-                "Falta la clave de la API de Claude: define ANTHROPIC_API_KEY (ver .env.example)."
-            ) from e
-        raise
     except anthropic.AuthenticationError as e:
-        raise GenerationError(
-            "La clave de la API de Claude no es válida (ANTHROPIC_API_KEY).", 503
-        ) from e
+        raise ConfigError("La clave de la API de Claude no es válida (ANTHROPIC_API_KEY).") from e
     except anthropic.RateLimitError as e:
-        raise GenerationError(
-            "Demasiadas peticiones a la API de Claude. Prueba en unos segundos.", 429
+        raise RateLimited(
+            "Demasiadas peticiones a la API de Claude. Prueba en unos segundos."
         ) from e
     except anthropic.APIStatusError as e:
-        status = 503 if e.status_code in (503, 529) else 502  # 529: overloaded
-        raise GenerationError(f"Error de la API de Claude ({e.status_code}).", status) from e
+        error = ModelUnavailable if e.status_code in (503, 529) else GenerationError  # 529: busy
+        raise error(f"Error de la API de Claude ({e.status_code}).") from e
     except anthropic.APITimeoutError as e:  # before APIConnectionError: it's a subclass of it
-        raise GenerationError("La API de Claude no respondió a tiempo.", 504) from e
+        raise ModelTimeout("La API de Claude no respondió a tiempo.") from e
     except anthropic.APIConnectionError as e:
         raise GenerationError("No se pudo conectar con la API de Claude.") from e
 
@@ -201,9 +148,6 @@ class ClaudeGenerator:
 
     def check(self, question: str, articles: list[Article]) -> str:
         """Asks whether the articles are enough (see coverage.py). Returns the raw text."""
-        from .context import build_context
-        from .coverage import CHECK_INSTRUCTION
-
         with claude_errors():
             response = self.client.messages.create(
                 model=self.model,
@@ -230,17 +174,15 @@ class ClaudeAgentSession:
     def __init__(self, gen: ClaudeGenerator, system: str, user: str, tools: list[dict]):
         self.gen = gen
         self.system = system
-        self.messages: list[dict] = [{"role": "user", "content": user}]
-        self.tools = [
+        self.messages: list[MessageParam] = [{"role": "user", "content": user}]
+        self.tools: list[ToolParam] = [
             {"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
             for t in tools
         ]
         self.input_tokens = 0
         self.output_tokens = 0
 
-    def next(self):
-        from .agent import ToolCall
-
+    def next(self) -> tuple[str, list[ToolCall]]:
         with claude_errors():
             response = self.gen.client.messages.create(
                 model=self.gen.model,

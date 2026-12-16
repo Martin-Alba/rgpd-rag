@@ -19,9 +19,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .retrieval import Mode, Retriever
+from .config import RETRIEVAL_MODES, RetrievalMode
+from .retrieval import Retriever
 
-MODES: list[Mode] = ["keyword", "dense", "hybrid", "rerank"]
+MODES: tuple[RetrievalMode, ...] = RETRIEVAL_MODES
 KS = (1, 3, 5)
 
 

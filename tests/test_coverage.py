@@ -3,9 +3,8 @@ import json
 import pytest
 
 from rgpd_rag.coverage import CHECK_INSTRUCTION, parse_coverage
-from rgpd_rag.generation import Answer, Segment
+from rgpd_rag.models import Answer, Article, Segment
 from rgpd_rag.pipeline import respond
-from rgpd_rag.sources import Article
 
 from .test_agent import FakeLibrary
 
@@ -141,7 +140,8 @@ def test_claude_check_through_the_sdk_with_a_mocked_api():
 def test_claude_check_without_key_is_a_clear_error(monkeypatch):
     import anthropic
 
-    from rgpd_rag.generation import ClaudeGenerator, MissingCredentials
+    from rgpd_rag.errors import MissingCredentials
+    from rgpd_rag.generation import ClaudeGenerator
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)

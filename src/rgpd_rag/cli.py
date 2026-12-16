@@ -5,8 +5,15 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
-from .config import ROOT, get_settings
+from .config import ROOT, Settings, get_settings
+from .errors import RagError
+
+if TYPE_CHECKING:
+    from .services import Services
 
 
 def cmd_download(_: argparse.Namespace) -> None:
@@ -41,31 +48,21 @@ def cmd_index(_: argparse.Namespace) -> None:
     print(f"Indexed {len(articles)} articles and {len(chunks)} chunks.")
 
 
-def _retriever(conn):
-    from . import db
-    from .embeddings import Embedder
-    from .reranking import Reranker
-    from .retrieval import Retriever
+@contextmanager
+def _services(settings: Settings) -> Iterator[Services]:
+    from .services import open_services
 
-    settings = get_settings()
-    model = db.indexed_model(conn)
-    if model is None:
-        sys.exit("The database is empty. Run first: rgpd-rag index")
-    if model != settings.embedding_model:
-        sys.exit(
-            f"The index was built with {model} but the configuration uses "
-            f"{settings.embedding_model}. Run again: rgpd-rag index"
-        )
-    reranker = Reranker(settings.reranker_model) if settings.reranker_model else None
-    return Retriever(conn, Embedder(settings.embedding_model), reranker)
+    services = open_services(settings)
+    try:
+        yield services
+    finally:
+        services.close()
 
 
 def cmd_search(args: argparse.Namespace) -> None:
-    from . import db
-
     settings = get_settings()
-    with db.connect(settings.database_url) as conn:
-        result = _retriever(conn).retrieve(
+    with _services(settings) as services:
+        result = services.retriever.retrieve(
             args.question, args.k, args.mode or settings.retrieval_mode
         )
     for i, a in enumerate(result.articles, start=1):
@@ -74,28 +71,20 @@ def cmd_search(args: argparse.Namespace) -> None:
 
 
 def cmd_ask(args: argparse.Namespace) -> None:
-    from . import db
-    from .generation import GenerationError
-    from .library import Library
     from .pipeline import respond
-    from .providers import make_generator
 
     settings = get_settings()
     t = time.perf_counter()
-    try:
-        with db.connect(settings.database_url) as conn:
-            library = Library(_retriever(conn), settings.retrieval_mode)
-            response = respond(
-                args.question,
-                library,
-                make_generator(settings),
-                args.k or settings.top_k,
-                settings.context_check,
-                settings.agent,
-                settings.agent_max_steps,
-            )
-    except GenerationError as e:
-        sys.exit(str(e))
+    with _services(settings) as services:
+        response = respond(
+            args.question,
+            services.library(),
+            services.generator,
+            k=args.k or settings.top_k,
+            check=settings.context_check,
+            agent=settings.agent,
+            max_steps=settings.agent_max_steps,
+        )
     seconds = time.perf_counter() - t
     answer = response.answer
     if answer.refused:
@@ -130,14 +119,12 @@ def _short_args(args: dict) -> str:
 
 
 def cmd_eval(args: argparse.Namespace) -> None:
-    from . import db
     from .evaluate import evaluate, load_questions, to_markdown
 
     settings = get_settings()
     questions = load_questions(ROOT / "eval" / "questions.jsonl")
-    with db.connect(settings.database_url) as conn:
-        retriever = _retriever(conn)
-        results = evaluate(retriever, questions)
+    with _services(settings) as services:
+        results = evaluate(services.retriever, questions)
     report = to_markdown(
         results,
         questions,
@@ -152,19 +139,14 @@ def cmd_eval(args: argparse.Namespace) -> None:
 
 
 def cmd_eval_answers(args: argparse.Namespace) -> None:
-    from . import db
     from .evaluate import load_questions
     from .evaluate_answers import evaluate_answers, pct, report_name, summary, to_markdown
-    from .generation import GenerationError
     from .providers import make_generator, model_name
 
     settings = get_settings()
     questions = load_questions(ROOT / "eval" / "questions.jsonl")[: args.limit]
     k = args.k or settings.top_k
-    try:
-        generator = make_generator(settings)
-    except GenerationError as e:
-        sys.exit(str(e))
+    generator = make_generator(settings)  # fails early if the model isn't configured
     model = model_name(settings)
     check, without, agent = settings.context_check, args.without_expected, settings.agent
     print(
@@ -173,17 +155,16 @@ def cmd_eval_answers(args: argparse.Namespace) -> None:
         + (", without the expected articles" if without else "")
         + "…"
     )
-    with db.connect(settings.database_url) as conn:
+    with _services(settings) as services:
         results = evaluate_answers(
-            _retriever(conn),
+            services.library,
             generator,
             questions,
-            k,
-            settings.retrieval_mode,
-            check,
-            without,
-            agent,
-            settings.agent_max_steps,
+            k=k,
+            check=check,
+            without_expected=without,
+            agent=agent,
+            max_steps=settings.agent_max_steps,
         )
     s = summary(results)
     print(
@@ -215,7 +196,8 @@ def cmd_serve(args: argparse.Namespace) -> None:
     import uvicorn
 
     uvicorn.run(
-        "rgpd_rag.api:app",
+        "rgpd_rag.api:create_app",
+        factory=True,
         host=args.host,
         port=args.port,
         reload=args.reload,
@@ -269,7 +251,7 @@ def main() -> None:
     p.add_argument("--reload", action="store_true")
 
     args = parser.parse_args()
-    {
+    command = {
         "download": cmd_download,
         "index": cmd_index,
         "search": cmd_search,
@@ -278,7 +260,11 @@ def main() -> None:
         "eval-answers": cmd_eval_answers,
         "mcp": cmd_mcp,
         "serve": cmd_serve,
-    }[args.command](args)
+    }[args.command]
+    try:
+        command(args)
+    except RagError as e:  # configuration or model errors: the message, not a traceback
+        sys.exit(f"Error: {e}")
 
 
 if __name__ == "__main__":

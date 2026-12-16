@@ -17,6 +17,7 @@ import base64
 import hashlib
 import re
 from pathlib import Path
+from typing import ClassVar
 
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
@@ -24,17 +25,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # A question is at most 500 characters; 16 KB leaves room for JSON escaping and extra fields.
 MAX_BODY_BYTES = 16 * 1024
-
-# Control characters except tab, newline and carriage return. Used as a validation pattern
-# (`ALLOWED_TEXT`) and to clean text that comes from models or MCP clients (`clean_text`).
-_CONTROL = r"\x00-\x08\x0B\x0C\x0E-\x1F\x7F"
-ALLOWED_TEXT = rf"^[^{_CONTROL}]*$"
-_CONTROL_RE = re.compile(f"[{_CONTROL}]")
-
-
-def clean_text(text: str) -> str:
-    """Removes control characters (PostgreSQL rejects NUL in text)."""
-    return _CONTROL_RE.sub("", text)
 
 
 class BodySizeLimit:
@@ -117,7 +107,7 @@ class SecurityHeaders:
     The CSP only goes on the page (`/`): `/docs` loads Swagger UI from a CDN.
     """
 
-    HEADERS = {
+    HEADERS: ClassVar[dict[str, str]] = {
         "x-content-type-options": "nosniff",
         "x-frame-options": "DENY",
         "referrer-policy": "no-referrer",

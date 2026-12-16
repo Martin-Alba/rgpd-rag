@@ -20,7 +20,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .generation import Answer, Segment
+from .ids import find_tags, is_recital
+from .models import Answer, Segment
 
 CHECK_INSTRUCTION = """\
 No respondas todavía. Primero decide si los apartados anteriores permiten responder a la \
@@ -39,7 +40,6 @@ FALTA: qué información necesaria no está en los apartados, en una frase (o «
 _VERDICT = re.compile(r"SUFICIENTE\**\s*:\s*\**\s*(s[ií]|no)\b", re.IGNORECASE)
 _MISSING = re.compile(r"FALTA\**\s*:\s*\**\s*(.+)", re.IGNORECASE)
 _RULE = re.compile(r"REGLA\**\s*:\s*(.*)", re.IGNORECASE)
-_TAG = re.compile(r"(?:RGPD|LOPDGDD)-[A-Za-z0-9-]+\.\d+")
 
 
 @dataclass
@@ -49,11 +49,6 @@ class Coverage:
     parsed: bool = True
     raw: str = ""
     rule: list[str] = field(default_factory=list)
-
-
-def is_normative(label: str) -> bool:
-    """Recitals (`RGPD-cons-…`) explain the law; they aren't the rule."""
-    return "-cons-" not in label
 
 
 def parse_coverage(text: str, valid_tags: set[str] | None = None) -> Coverage:
@@ -66,11 +61,11 @@ def parse_coverage(text: str, valid_tags: set[str] | None = None) -> Coverage:
     if reason.lower().rstrip(".") in ("nada", "ninguna", "-"):
         reason = ""
     rule_line = _RULE.search(text)
-    rule = _TAG.findall(rule_line.group(1)) if rule_line else []
+    rule = find_tags(rule_line.group(1)) if rule_line else []
     sufficient = verdict.group(1).lower() != "no"
     # Without a REGLA line there is nothing to verify: a blind "yes" is not accepted.
     if sufficient and valid_tags is not None:
-        grounded = [t for t in rule if t in valid_tags and is_normative(t)]
+        grounded = [t for t in rule if t in valid_tags and not is_recital(t)]
         if not grounded:
             sufficient = False
             reason = reason or (

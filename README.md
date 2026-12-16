@@ -67,6 +67,24 @@ per paragraph, and returns the answer in spans, each with the paragraphs that su
   - Decisions and results in [`docs/agent-and-mcp.md`](docs/agent-and-mcp.md).
 - **Server-side fallbacks** (`fallbacks: "default"`): if a safety classifier rejects the request, the API retries it with the recommended fallback model, within the same call.
 
+### Code layout
+
+`src/rgpd_rag/`, from the bottom up. Each layer only imports the ones above it in this list; there are no import cycles.
+
+| Module | What it does |
+|---|---|
+| `models.py`, `errors.py` | Shared data types (`Article`, `Answer`, `Citation`, `ToolCall`), the `LLM` and `AgentSession` interfaces, and the error hierarchy. No dependencies |
+| `config.py` | Settings from environment variables, validated at startup |
+| `ids.py`, `text.py`, `context.py` | Id and paragraph-tag format, input cleaning, the tagged context the model reads |
+| `sources.py`, `chunking.py`, `embeddings.py`, `db.py` | BOE parsing, chunks, local embeddings, PostgreSQL (`Database`: a connection pool, one connection per query) |
+| `retrieval.py`, `reranking.py`, `library.py` | Search (dense, keyword, hybrid, reranker, explicit references) and the search/read tools |
+| `coverage.py` | The pre-check: its instruction to the model and how its verdict is read |
+| `generation.py`, `openai_compatible.py`, `providers.py` | The two `LLM` implementations (Claude with native citations; OpenAI-compatible with tags checked in code) and the choice between them |
+| `agent.py`, `pipeline.py` | The search agent and the full path of a question |
+| `services.py` | Builds everything above from the settings, once, for every entry point |
+| `api.py` + `schemas.py` + `security.py`, `cli.py`, `mcp_server.py` | Entry points: HTTP API (`create_app`), command line, MCP server |
+| `evaluate.py`, `evaluate_answers.py` | Retrieval and answer evaluations |
+
 ## Evaluation
 
 `eval/questions.jsonl` has 32 questions written the way someone without legal training would ask them («¿Mi jefe puede leer mis correos?», "Can my boss read my emails?"), not in the words of the article. Each one is labelled with the articles that answer it, checked against the text. A manual review on 16/12/2026 removed two labels that only refer to another article or regulate something else (LOPDGDD art. 18 for automated decisions, art. 28 for impact assessments); retrieval figures didn't change.
@@ -205,19 +223,22 @@ claude mcp add rgpd -- uv --directory /path/to/rgpd-rag run rgpd-rag mcp
 
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/api/ask` | `{"question": "..."}` → answer in spans with their citations, articles used, timings and tokens |
-| `GET` | `/api/search?q=...&mode=dense\|keyword\|hybrid\|rerank` | Retrieval only, to see why a question brings back what it does |
-| `GET` | `/api/health` | Indexed model, provider and generation model |
-| `GET` | `/docs` | OpenAPI (FastAPI) |
+| `POST` | `/api/ask` | `{"question": "...", "k": 6}` → answer in spans with their citations, articles used, the agent's steps, timings and tokens. `k` defaults to `TOP_K` |
+| `GET` | `/api/search?q=...&mode=dense\|keyword\|hybrid\|rerank` | Retrieval only, to see why a question brings back what it does. Returns the mode actually used |
+| `GET` | `/api/health` | Configuration and whether the database is reachable and indexed (503 if not) |
+| `GET` | `/docs` | OpenAPI (FastAPI), with the response models and error codes |
+
+Errors: 429 (rate limited), 502 (the model failed), 503 (model or database unavailable, or incomplete configuration), 504 (model timeout). The body is `{"detail": "..."}` with a message for the user; the cause goes to the server log.
 
 ### Tests
 
 ```bash
-uv run pytest        # parser, chunking, fusion, references, generation with Claude and local models
-uv run ruff check src tests
+uv run pytest        # 173 tests, ~1 s
+uv run ruff check src tests && uv run ruff format --check src tests
+uv run mypy          # strict-ish type check of src/, also in CI
 ```
 
-The tests need no database, models or key. Generation is tested against mocked HTTP servers:
+The tests need no database, models or key. The API runs on fake services (`tests/conftest.py`), and `tests/test_api.py` pins the response shape the web UI reads. Generation is tested against mocked HTTP servers:
 
 - **Claude:** through the real SDK.
 - **OpenAI-compatible model:** checking the request, tag parsing, dropping of invented citations, and errors (server down or out of memory).

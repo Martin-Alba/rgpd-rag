@@ -17,9 +17,11 @@ import re
 
 import httpx
 
-from .context import build_context, tag
-from .generation import Answer, Citation, GenerationError, Segment
-from .sources import Article
+from .context import build_context
+from .coverage import CHECK_INSTRUCTION
+from .errors import ConfigError, GenerationError, ModelTimeout, ModelUnavailable, RateLimited
+from .ids import ID, paragraph_index
+from .models import Answer, Article, Citation, Segment, ToolCall
 
 SYSTEM_PROMPT = """\
 Respondes preguntas sobre protección de datos en España a partir de los apartados del RGPD y \
@@ -37,16 +39,14 @@ listas: párrafos breves."""
 
 # The paragraph part is optional so that article-level tags ("[RGPD-art-6]"), which the prompt
 # doesn't allow, are also caught: they're removed from the text and counted as invalid.
-_TAG = r"(?:RGPD|LOPDGDD)-[A-Za-z0-9-]+(?:\.\d+)?"
+_TAG = rf"{ID}(?:\.\d+)?"
 _GROUP = re.compile(rf"\s*\[\s*({_TAG}(?:\s*[,;]\s*{_TAG})*)\s*\]")
 _THINK = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 
 
 def parse_citations(text: str, articles: list[Article]) -> tuple[list[Segment], list[str]]:
     """Splits the text into spans with their citations, and also returns the invalid tags."""
-    blocks: dict[str, tuple[Article, int]] = {
-        tag(a, i): (a, i) for a in articles for i in range(len(a.paragraphs))
-    }
+    blocks = paragraph_index(articles)
     segments: list[Segment] = []
     invalid: list[str] = []
     pos = 0
@@ -85,9 +85,8 @@ class OpenAICompatibleGenerator:
         transport: httpx.BaseTransport | None = None,
     ):
         if not model:
-            raise GenerationError(
-                "Falta LLM_MODEL: indica qué modelo usar (con Ollama, un nombre de `ollama list`).",
-                503,
+            raise ConfigError(
+                "Falta LLM_MODEL: indica qué modelo usar (con Ollama, un nombre de `ollama list`)."
             )
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -114,15 +113,15 @@ class OpenAICompatibleGenerator:
         try:
             res = self.http.post(url, json=body)
         except httpx.TimeoutException as e:
-            raise GenerationError(f"El modelo {self.model} no respondió a tiempo.", 504) from e
+            raise ModelTimeout(f"El modelo {self.model} no respondió a tiempo.") from e
         except httpx.TransportError as e:
             raise GenerationError(
                 f"No se pudo conectar con {self.base_url}. ¿Está el servidor del modelo en marcha?"
             ) from e
         if res.status_code >= 400:
-            # Rate limits and unavailability keep their meaning; anything else is a bad gateway.
-            status = res.status_code if res.status_code in (429, 503, 504) else 502
-            raise GenerationError(_server_error(res, self.model), status)
+            # Rate limits, unavailability and timeouts keep their meaning.
+            error = _STATUS_ERRORS.get(res.status_code, GenerationError)
+            raise error(_server_error(res, self.model))
         try:
             return res.json()
         except ValueError as e:
@@ -145,8 +144,6 @@ class OpenAICompatibleGenerator:
 
     def check(self, question: str, articles: list[Article]) -> str:
         """Asks whether the articles are enough (see coverage.py). Returns the raw text."""
-        from .coverage import CHECK_INSTRUCTION
-
         # Same system prompt and context as the answer, with the instruction at the end: the
         # server reuses the already processed prefix (prefix cache) when generating the answer.
         body = self.build_request(question, articles)
@@ -182,9 +179,7 @@ class OpenAIAgentSession:
         self.input_tokens = 0
         self.output_tokens = 0
 
-    def next(self):
-        from .agent import ToolCall
-
+    def next(self) -> tuple[str, list[ToolCall]]:
         body = {
             "model": self.gen.model,
             "temperature": 0.2,
@@ -230,6 +225,13 @@ def _arguments(fn: dict) -> dict:
         except json.JSONDecodeError:
             return {}
     return args if isinstance(args, dict) else {}
+
+
+_STATUS_ERRORS: dict[int, type[GenerationError]] = {
+    429: RateLimited,
+    503: ModelUnavailable,
+    504: ModelTimeout,
+}
 
 
 def _first_choice(data: object) -> dict:

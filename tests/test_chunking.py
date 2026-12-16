@@ -1,5 +1,5 @@
 from rgpd_rag.chunking import chunk_article
-from rgpd_rag.sources import Article
+from rgpd_rag.models import Article
 
 
 def _article(paragraphs):
