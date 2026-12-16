@@ -15,7 +15,7 @@ When retrieval misses the article that governs the question, a tool-using search
 - **Retrieval:** 84% Hit@5 on 32 questions asked in everyday words, with local `bge-m3` embeddings. Hybrid search and a reranker were measured too and made it worse, so they're off.
 - **Answers:** when retrieval finds the right article, the answer cites it (28 of 28). The agent recovers 3 of the 4 questions retrieval misses. No invented citations in the latest runs; any that appear are dropped by the code.
 - **Failure is measured, not hidden:** the evaluation also hides the right article on purpose, to check that the system warns instead of improvising. It warns in 24 of 32.
-- **Engineering:** 184 tests, including real PostgreSQL in CI; mypy; a typed API with OpenAPI; Docker; and a local security review turned into regression tests.
+- **Engineering:** 211 tests, including real PostgreSQL in CI; mypy; a typed API with OpenAPI; Docker; and a local security review turned into regression tests, plus per-IP limits, a daily spending cap and a read-only database user.
 - **Tested with:** a local 12B model (Gemma, via Ollama) for every figure here. The Claude path is covered by tests against a mocked API, not by real calls.
 
 Not legal advice. The app, the prompts and the answers are in Spanish, because the corpus is Spanish law and the Spanish text of EU law. Code and docs are in English.
@@ -220,7 +220,7 @@ Every figure in this README comes from `gemma4:12b-mlx` on a Mac. Mind the memor
 **Option A: Docker**
 
 ```bash
-docker compose run --rm api rgpd-rag index   # once: builds the image and indexes the corpus
+docker compose run --rm indexer             # once: builds the image and indexes the corpus
 docker compose up -d                         # starts the database and the web
 ```
 
@@ -254,6 +254,7 @@ Open **http://127.0.0.1:8000**.
 | `/api/health` says "La base de datos está vacía" | The corpus isn't indexed yet | Run the `index` command from step 4 |
 | The web says "El servicio de respuestas no está disponible ahora mismo" | The model can't be used: Ollama isn't running or can't be reached, or the Claude key is missing or wrong | Read the exact cause in the server log: the terminal running `serve`, or `docker compose logs api`. Then start Ollama, fix `LLM_BASE_URL` (with Docker, step 3) or set `ANTHROPIC_API_KEY` in `.env` |
 | The settings in `.env` seem ignored | With uv, the file is only read with `--env-file .env` | Add it to the command |
+| "Ha hecho demasiadas preguntas en poco tiempo" or "El servicio ha alcanzado su límite de uso de hoy" | The per-IP or daily limits of the API | Wait, or raise `QUESTIONS_PER_MINUTE`, `QUESTIONS_PER_DAY` or `DAILY_TOKEN_BUDGET` in `.env` (0 = no limit) |
 | "port is already allocated" | Another program uses port 5433 or 8000 | Stop it, or change the port in `docker-compose.yml` |
 | The model runs out of memory | The context doesn't fit | Use a smaller model (12B instead of 27B) |
 
@@ -288,9 +289,9 @@ claude mcp add rgpd -- uv --directory /path/to/rgpd-rag run rgpd-rag mcp
 | `POST` | `/api/ask/stream` | The same, as Server-Sent Events: each step as it happens (`stage`, `agent_step`), then `result` or `error`. The web UI uses this one |
 | `GET` | `/api/search?q=...&mode=dense\|keyword\|hybrid\|rerank` | Retrieval only, to see why a question brings back what it does. Returns the mode actually used |
 | `GET` | `/api/health` | Configuration and whether the database is reachable and indexed (503 if not) |
-| `GET` | `/docs` | OpenAPI (FastAPI), with the response models and error codes |
+| `GET` | `/docs` | OpenAPI (FastAPI), with the response models and error codes. Off unless `API_DOCS=1` |
 
-Errors: 429 (rate limited), 502 (the model failed), 503 (model or database unavailable, or incomplete configuration), 504 (model timeout). The body is `{"detail": "..."}` with a message for the user; the cause goes to the server log.
+Errors: 429 (too many questions or searches from this address, or the model's API is rate limiting), 502 (the model failed), 503 (busy, daily limit reached, model or database unavailable, or incomplete configuration), 504 (model timeout). Limits come with `Retry-After`. The body is `{"detail": "..."}` with a message for the user; the cause goes to the server log.
 
 ### Tests
 
@@ -300,7 +301,7 @@ uv run ruff check src tests && uv run ruff format --check src tests
 uv run mypy
 ```
 
-`tests/test_db.py` runs the SQL against a real PostgreSQL with pgvector: indexing, dense and keyword search, references, and a failed re-index that must leave the previous index intact. It runs in CI (a pgvector service container) and locally when `TEST_DATABASE_URL` points to a disposable database; it works in a temporary schema it drops afterwards.
+`tests/test_db.py` runs the SQL against a real PostgreSQL with pgvector: indexing, dense and keyword search, references, a failed re-index that must leave the previous index intact, and the read-only user that can't change it. It runs in CI (a pgvector service container) and locally when `TEST_DATABASE_URL` points to a disposable database; it works in a temporary schema it drops afterwards.
 
 The other tests need no database, models or key. The API runs on fake services (`tests/conftest.py`), and `tests/test_api.py` pins the response shape the web UI reads. Generation is tested against mocked HTTP servers:
 
@@ -309,7 +310,7 @@ The other tests need no database, models or key. The API runs on fake services (
 - **Security:** `tests/test_security.py` turns the attacks in [`docs/security.md`](docs/security.md) into regression tests.
 ## Security
 
-The API, the web UI, the agent and the MCP server were attacked locally, including prompt injection against the local model. SQL injection, HTML injection and cross-site requests held up from the start; what didn't (DNS rebinding, unbounded request bodies, a NUL byte causing a 500, internal URLs in error messages, no security headers) was fixed and turned into regression tests. What's still missing before a public deployment (rate limiting, a spending cap…) is listed too: [`docs/security.md`](docs/security.md).
+The API, the web UI, the agent and the MCP server were attacked locally, including prompt injection against the local model. SQL injection, HTML injection and cross-site requests held up from the start; what didn't (DNS rebinding, unbounded request bodies, a NUL byte causing a 500, internal URLs in error messages, no security headers) was fixed and turned into regression tests. Before a public deployment, it also got per-IP limits, a cap on questions at once, a daily token budget, a shorter model timeout, `/docs` off, a read-only database user and a dependency audit in CI. What's left depends on the server (HTTPS, passwords of your own): [`docs/security.md`](docs/security.md).
 
 ## Limitations
 

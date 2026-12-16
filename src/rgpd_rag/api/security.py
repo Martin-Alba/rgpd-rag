@@ -114,6 +114,13 @@ class SecurityHeaders:
         "x-content-type-options": "nosniff",
         "x-frame-options": "DENY",
         "referrer-policy": "no-referrer",
+        # Browsers only honour it over HTTPS: once the site is served that way, never plain HTTP.
+        "strict-transport-security": "max-age=31536000",
+        # The page uses none of these: no other script can ask for them either.
+        "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        # Other sites can't keep a handle on this window or embed its responses.
+        "cross-origin-opener-policy": "same-origin",
+        "cross-origin-resource-policy": "same-origin",
     }
 
     def __init__(self, app: ASGIApp, page: Path):

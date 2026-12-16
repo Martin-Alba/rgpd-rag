@@ -257,3 +257,13 @@ function article(id, on) {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("aside").classList.remove("open"); });
 $("form").onsubmit = (e) => { e.preventDefault(); ask(); };
 asideHint();
+
+// ------------------------------------------------------------------ privacy note
+// Says where the question goes, depending on the model this server uses (from /api/health).
+fetch("/api/health").then((r) => r.json()).then((h) => {
+  const where = h.llm_provider === "anthropic"
+    ? "a la API de Claude (Anthropic)"
+    : `al modelo que usa este servicio (${h.llm_model})`;
+  $("privacy").textContent = ` Su pregunta se envía ${where} para redactar la respuesta. ` +
+    "Esta aplicación no guarda las preguntas; el servidor registra la dirección IP y la hora de cada petición.";
+}).catch(() => {});

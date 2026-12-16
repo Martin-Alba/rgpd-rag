@@ -11,13 +11,14 @@ from rgpd_rag.models import LLM
 
 def make_generator(settings: Settings) -> LLM:
     if settings.llm_provider == "anthropic":
-        return ClaudeGenerator(settings.claude_model)
+        return ClaudeGenerator(settings.claude_model, timeout=settings.llm_timeout)
     if settings.llm_provider == "openai-compatible":
         return OpenAICompatibleGenerator(
             settings.llm_base_url,
             settings.llm_model,
             api_key=settings.llm_api_key,
             reasoning_effort=settings.llm_reasoning_effort,
+            timeout=settings.llm_timeout,
         )
     options = ", ".join(LLM_PROVIDERS)
     raise ConfigError(f"LLM_PROVIDER={settings.llm_provider!r} no es válido. Opciones: {options}.")

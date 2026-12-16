@@ -138,3 +138,32 @@ def test_an_empty_database_reports_no_index(schema_url):
         assert database.indexed_model() is None
     finally:
         database.close()
+
+
+@pytest.fixture
+def reader_role():
+    """The read-only role. Created for the test if the database doesn't have it; dropped after
+    the schema fixture (requested after this one, so torn down before it)."""
+    with psycopg.connect(URL, autocommit=True) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM pg_roles WHERE rolname = %s", (db.READER_ROLE,)
+        ).fetchone()
+        if not exists:
+            conn.execute(f"CREATE ROLE {db.READER_ROLE} NOLOGIN")
+    yield db.READER_ROLE
+    if not exists:
+        with psycopg.connect(URL, autocommit=True) as conn:
+            conn.execute(f"DROP ROLE {db.READER_ROLE}")
+
+
+def test_the_read_only_role_can_search_but_not_change_the_index(reader_role, schema_url):
+    _index(schema_url)
+    with psycopg.connect(schema_url, autocommit=True) as conn:
+        conn.execute(f"SET ROLE {reader_role}")
+        assert conn.execute("SELECT count(*) FROM articles").fetchone() == (len(ARTICLES),)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM articles")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DROP TABLE chunks")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("CREATE TABLE intruder (x int)")

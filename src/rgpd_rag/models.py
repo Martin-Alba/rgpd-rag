@@ -7,6 +7,7 @@ the providers, the agent and the API can all use them without importing each oth
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -81,6 +82,10 @@ class ToolCall:
     args: dict[str, Any]
 
 
+# Receives (input_tokens, output_tokens) after each model response.
+UsageMeter = Callable[[int, int], None]
+
+
 class AgentSession(Protocol):
     """A conversation with tools. Each provider implements it in its own format."""
 
@@ -107,6 +112,9 @@ class LLM(AgentModel, Protocol):
 
     Implemented by `ClaudeGenerator` (llm/claude.py) and `OpenAICompatibleGenerator`.
     """
+
+    # Called with the tokens of every model response (answers, pre-checks, agent steps).
+    on_usage: UsageMeter | None
 
     def answer(self, question: str, articles: list[Article]) -> Answer: ...
 

@@ -8,6 +8,7 @@ import base64
 import hashlib
 import logging
 import re
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,12 +24,31 @@ from rgpd_rag.errors import (
     ModelUnavailable,
     RateLimited,
 )
-from rgpd_rag.models import Answer, Segment
+from rgpd_rag.models import Answer, Citation, Segment
 from rgpd_rag.search.library import Library
 from rgpd_rag.search.retrieval import RetrievalResult
 from rgpd_rag.text import clean_text
 
-from .conftest import FakeServices
+from .conftest import FakeRetriever, FakeServices, article
+
+
+class _LimitModel:
+    """A fast fake that always answers, for the rate-limit tests."""
+
+    model = "fake"
+    on_usage = None
+
+    def check(self, question, articles):
+        return "REGLA: [RGPD-art-33.1]\nSUFICIENTE: sí"
+
+    def answer(self, question, articles):
+        a = articles[0]
+        return Answer([Segment("ok", [Citation(a.id, a.title, a.paragraphs[0], 0, 1)])], self.model)
+
+
+def _limit_client(services):
+    return TestClient(create_app(services=services), base_url="http://127.0.0.1")
+
 
 INTERNAL_URL = "http://10.20.30.40:11434/v1"
 
@@ -203,6 +223,10 @@ def test_security_headers_on_every_response(client, path):
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["x-frame-options"] == "DENY"
     assert r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["strict-transport-security"].startswith("max-age=")
+    assert "camera=()" in r.headers["permissions-policy"]
+    assert r.headers["cross-origin-opener-policy"] == "same-origin"
+    assert r.headers["cross-origin-resource-policy"] == "same-origin"
 
 
 def test_page_only_links_to_the_boe(client):
@@ -225,3 +249,68 @@ def test_unhandled_errors_still_get_security_headers_and_no_internals(monkeypatc
     assert r.json() == {"detail": "Error interno del servidor."}
     assert r.headers["x-content-type-options"] == "nosniff"
     assert "secret" not in r.text
+
+
+def test_questions_are_not_written_to_the_logs(client, fake_pipeline, caplog):
+    question = "¿Puede mi empresa leer el correo de Ana García?"
+    with caplog.at_level(logging.DEBUG):
+        client.post("/api/ask", json={"question": question})
+        client.get("/api/search", params={"q": question})
+    assert "Ana García" not in caplog.text
+
+
+def test_access_log_drops_query_strings():
+    from rgpd_rag.api.app import _NoQueryStrings
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        '%s - "%s %s HTTP/%s" %d',
+        ("1.2.3.4:5", "GET", "/api/search?q=datos+de+Ana", "1.1", 200),
+        None,
+    )
+    _NoQueryStrings().filter(record)
+    assert record.getMessage() == '1.2.3.4:5 - "GET /api/search HTTP/1.1" 200'
+
+
+def test_page_says_where_questions_go(client):
+    script = client.get("/static/main.js").text
+    assert 'fetch("/api/health")' in script
+    assert "a la API de Claude (Anthropic)" in script
+    assert "no guarda las preguntas" in script
+    assert '<span id="privacy">' in client.get("/").text
+
+
+ART33 = article("RGPD-art-33", "1. En 72 horas.")
+
+
+def _ask(client, ip=None):
+    headers = {"x-forwarded-for": ip} if ip else {}
+    return client.post("/api/ask", json={"question": "¿Plazo?"}, headers=headers)
+
+
+def test_forged_x_forwarded_for_cannot_bypass_the_per_ip_limit():
+    # No trusted proxy configured (the default): every request keys on the real peer, so
+    # rotating X-Forwarded-For doesn't look like different clients.
+    services = FakeServices(generator=_LimitModel(), retriever=FakeRetriever([ART33]))
+    services.settings = replace(services.settings, questions_per_minute=2, trusted_proxies=())
+    client = _limit_client(services)
+    assert _ask(client, "1.1.1.1").status_code == 200
+    assert _ask(client, "2.2.2.2").status_code == 200
+    assert _ask(client, "3.3.3.3").status_code == 429  # same peer, header ignored
+
+
+def test_x_forwarded_for_is_used_only_from_a_trusted_proxy():
+    services = FakeServices(generator=_LimitModel(), retriever=FakeRetriever([ART33]))
+    # TestClient's peer is 'testclient'; treat it as the proxy so the header is honoured.
+    services.settings = replace(
+        services.settings, questions_per_minute=1, trusted_proxies=("testclient",)
+    )
+    client = _limit_client(services)
+    assert _ask(client, "9.9.9.9").status_code == 200
+    assert _ask(client, "8.8.8.8").status_code == 200  # a different visitor gets its own budget
+    assert _ask(client, "9.9.9.9").status_code == 429  # the first visitor is now over the limit
+    # A forged chain: the proxy appends the real client, which is the rightmost non-proxy hop.
+    assert _ask(client, "1.2.3.4, 8.8.8.8").status_code == 429

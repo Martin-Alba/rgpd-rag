@@ -12,7 +12,7 @@ import json
 import logging
 import threading
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from rgpd_rag.answering.pipeline import respond
+from rgpd_rag.api.limits import TOO_MANY_SEARCHES, QuestionGate, Refused, search_limiter
 from rgpd_rag.api.schemas import (
     AskRequest,
     AskResponse,
@@ -51,22 +52,59 @@ STATIC = Path(__file__).parent / "static"
 log = logging.getLogger(__name__)
 
 # What the user sees when something fails. The real cause (which can include internal URLs or
-# the model server's own error text) goes to the server log only.
+# the model server's own error text) goes to the server log only. Formal "usted", like the UI.
 PUBLIC_ERRORS = {
-    429: "Hay demasiadas peticiones al modelo. Inténtalo de nuevo en unos segundos.",
+    429: "Hay demasiadas peticiones al modelo. Inténtelo de nuevo en unos segundos.",
     503: "El servicio de respuestas no está disponible ahora mismo.",
-    504: "El modelo ha tardado demasiado en responder. Inténtalo de nuevo.",
+    504: "El modelo ha tardado demasiado en responder. Inténtelo de nuevo.",
 }
-DEFAULT_ERROR = "No se ha podido generar la respuesta. Inténtalo de nuevo."
+DEFAULT_ERROR = "No se ha podido generar la respuesta. Inténtelo de nuevo."
 ERROR_RESPONSES: dict[int | str, dict] = {
     status: {"model": ErrorResponse, "description": description}
     for status, description in [
-        (429, "The model's server or API is rate limiting."),
+        (429, "Too many questions from this address, or the model's API is rate limiting."),
         (502, "The model failed."),
-        (503, "The model or the database is unavailable, or the configuration is incomplete."),
+        (
+            503,
+            "Busy, daily usage limit reached, or the model or the database is unavailable.",
+        ),
         (504, "The model didn't answer in time."),
     ]
 }
+
+
+class _NoQueryStrings(logging.Filter):
+    """Drops query strings from the access log: `/api/search?q=...` carries what people type."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            record.args = (*args[:2], args[2].split("?", 1)[0], *args[3:])
+        return True
+
+
+def _hide_query_strings() -> None:
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _NoQueryStrings) for f in access.filters):
+        access.addFilter(_NoQueryStrings())
+
+
+def client_ip(request: Request) -> str:
+    """The address the per-IP limits key on.
+
+    By default it's the real connection peer, so `X-Forwarded-For` can't be used to appear as a
+    different client. The header is read only when the peer is a configured reverse proxy
+    (FORWARDED_ALLOW_IPS): then the rightmost address that isn't itself a trusted proxy is the
+    visitor. A direct client's forged header is ignored, because its peer isn't trusted.
+    """
+    peer = request.client.host if request.client else "unknown"
+    trusted = request.app.state.trusted_proxies
+    if trusted and peer in trusted:
+        for hop in reversed(request.headers.get("x-forwarded-for", "").split(",")):
+            hop = hop.strip()
+            if hop and hop not in trusted:
+                return hop
+    return peer
 
 
 def http_status(error: RagError) -> int:
@@ -100,6 +138,15 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     if settings is None:
         settings = services.settings if services else get_settings()
 
+    gate = QuestionGate(settings)
+    searches = search_limiter(settings)
+    _hide_query_strings()
+
+    def meter(opened: Services) -> None:
+        """Every model response adds its tokens to the daily budget."""
+        with suppress(AttributeError):  # test doubles may not take the attribute
+            opened.generator.on_usage = gate.budget.add
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if services is not None:  # given by the caller, who opens and closes them
@@ -107,20 +154,28 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             return
         opened = await run_in_threadpool(open_services, settings, True)
         try:
-            _ = opened.generator  # fail at startup if the model isn't configured
+            meter(opened)  # also fails at startup if the model isn't configured
             app.state.services = opened
             yield
         finally:
             opened.close()
 
+    docs = settings.api_docs
     app = FastAPI(
         title="RGPD RAG",
         description="Questions about the GDPR and Spain's LOPDGDD, citing the exact paragraph.",
         version=version("rgpd-rag"),
         lifespan=lifespan,
+        # Off unless API_DOCS=1: they map the whole API, and /docs loads Swagger UI from a CDN.
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
     )
+    app.state.gate = gate
+    app.state.trusted_proxies = frozenset(settings.trusted_proxies)
     if services is not None:
         app.state.services = services
+        meter(services)
     # The last one added runs first: headers on every response (errors included), then the
     # Host check (before reading the body), then the body size limit.
     app.add_middleware(BodySizeLimit)
@@ -135,6 +190,13 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             for e in exc.errors()
         ]
         return JSONResponse({"detail": "La petición no es válida.", "errors": errors}, 422)
+
+    @app.exception_handler(Refused)
+    async def refused(request: Request, exc: Refused) -> JSONResponse:
+        log.info("%s %s refused (%s): %s", request.method, request.url.path, exc.status, exc)
+        return JSONResponse(
+            {"detail": exc.detail}, exc.status, headers={"Retry-After": str(exc.retry_after)}
+        )
 
     @app.exception_handler(RagError)
     async def rag_error(request: Request, exc: RagError) -> JSONResponse:
@@ -174,14 +236,19 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             return JSONResponse(health.model_dump(), 503)
         return health
 
-    @app.get("/api/search")
+    @app.get("/api/search", responses={429: {"model": ErrorResponse}})
     def search(
+        request: Request,
         services: ServicesDep,
         q: Annotated[str, Query(min_length=3, max_length=500, pattern=ALLOWED_TEXT)],
         k: Annotated[int, Query(ge=1, le=20)] = 6,
         mode: RetrievalMode | None = None,
     ) -> SearchResponse:
         """Retrieval only, no LLM: shows why a question returns what it returns."""
+        ip = client_ip(request)
+        if wait := searches.wait(ip):
+            raise Refused(429, TOO_MANY_SEARCHES, wait)
+        searches.record(ip)
         result = services.retriever.retrieve(q, k, mode or services.settings.retrieval_mode)
         return SearchResponse(
             mode=result.mode,
@@ -195,28 +262,39 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         )
 
     @app.post("/api/ask", responses=ERROR_RESPONSES)
-    def ask(body: AskRequest, services: ServicesDep) -> AskResponse:
+    def ask(request: Request, body: AskRequest, services: ServicesDep) -> AskResponse:
         """Answers with citations; runs the pre-check and, if needed, the search agent."""
         s = services.settings
-        response = respond(
-            body.question,
-            services.library(),
-            services.generator,
-            k=body.k or s.top_k,
-            check=s.context_check,
-            agent=s.agent,
-            max_steps=s.agent_max_steps,
-        )
+        gate.enter(client_ip(request))
+        try:
+            response = respond(
+                body.question,
+                services.library(),
+                services.generator,
+                k=body.k or s.top_k,
+                check=s.context_check,
+                agent=s.agent,
+                max_steps=s.agent_max_steps,
+            )
+        finally:
+            gate.leave()
         return AskResponse.of(response)
 
     @app.post(
         "/api/ask/stream",
         response_class=StreamingResponse,
-        responses={200: {"content": {"text/event-stream": {}}, "description": STREAM_DOC}},
+        responses={
+            200: {"content": {"text/event-stream": {}}, "description": STREAM_DOC},
+            429: {"model": ErrorResponse},
+            503: {"model": ErrorResponse},
+        },
     )
-    async def ask_stream(body: AskRequest, services: ServicesDep) -> StreamingResponse:
+    async def ask_stream(
+        request: Request, body: AskRequest, services: ServicesDep
+    ) -> StreamingResponse:
         """Like /api/ask, as Server-Sent Events: each step as it happens, then the result."""
         s = services.settings
+        gate.enter(client_ip(request))  # before streaming: a refusal is a plain 429/503
         loop = asyncio.get_running_loop()
         events: asyncio.Queue[dict | None] = asyncio.Queue()
         cancelled = threading.Event()
@@ -258,6 +336,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                 log.exception("Streamed answer failed")
                 put({"event": "error", "status": 500, "detail": "Error interno del servidor."})
             finally:
+                gate.leave()  # when the work ends, not when the client leaves
                 put(None)
 
         # The pipeline blocks (model calls), so it runs in the default thread pool.
