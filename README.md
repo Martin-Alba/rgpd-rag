@@ -168,49 +168,109 @@ What reading the answers by hand showed:
 
 ## Getting started
 
-Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/) and Docker. To generate answers you also need a [Claude API](https://platform.claude.com/) key or a local model (see below).
+There are two ways to run it. **Docker** is the simplest: apart from Git, it's the only thing you install. **uv** is for working on the code.
+
+### 1. What you need
+
+- [Git](https://git-scm.com/downloads) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) (on Linux, Docker Engine with Compose).
+- Only for the uv way: [uv](https://docs.astral.sh/uv/getting-started/installation/). It installs the right Python version by itself.
+- A model to write the answers, one of these two:
+  - **Claude:** an API key from the [Claude Console](https://platform.claude.com/). Paid per use.
+  - **A local model with [Ollama](https://ollama.com):** free, and nothing leaves your machine. A 12B model needs about 8 GB of free memory.
+- About 5 GB of disk: the embedding model (2.3 GB), the Docker image (2 GB) and the database.
+
+Search alone (`rgpd-rag search`) works without a model.
+
+### 2. Download
 
 ```bash
-cp .env.example .env              # add ANTHROPIC_API_KEY if you'll use Claude
-docker compose up -d db           # PostgreSQL + pgvector on port 5433
-uv sync
-uv run rgpd-rag index             # chunks the corpus, computes embeddings, loads the DB
-                                  # (downloads bge-m3 the first time, ~2.3 GB)
-
-uv run rgpd-rag search "¿Mi jefe puede leer mis correos?"     # retrieval only
-uv run rgpd-rag eval                                          # retrieval eval
-uv run --env-file .env rgpd-rag ask "¿Mi jefe puede leer mis correos?"
-uv run --env-file .env rgpd-rag serve                         # web UI at http://127.0.0.1:8000
-uv run --env-file .env rgpd-rag eval-answers --limit 10 --save # answer eval
+git clone https://github.com/Martin-Alba/rgpd-rag.git
+cd rgpd-rag
 ```
 
-The corpus (`src/rgpd_rag/corpus/data/corpus.jsonl`) ships with the package. To rebuild it from the BOE: `uv run rgpd-rag download`. The evaluations read `eval/`, so run them from the repository root.
-
-### Everything in Docker
-
-Without installing Python: the database, the API and the web UI.
+### 3. Configure
 
 ```bash
-cp .env.example .env                        # the model: see below; for Ollama on this machine,
-                                            # LLM_BASE_URL=http://host.docker.internal:11434/v1
-docker compose run --rm api rgpd-rag index  # once: builds the image and indexes the corpus
-docker compose up -d                        # web UI at http://localhost:8000
+cp .env.example .env
 ```
 
-The image runs as a non-root user and only contains the installed package. The embedding model (~2.3 GB) is downloaded once into the `hf-cache` volume. Re-indexing is atomic: if it fails half way, the previous index stays and the API keeps answering.
+Open `.env` and set the model. Everything else already has working defaults; each setting is explained in the file.
 
-### With a local or free model
+**With Claude:**
 
-Without a Claude key, using [Ollama](https://ollama.com):
+```ini
+LLM_PROVIDER=anthropic
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+**With Ollama:** install it, download a model with `ollama pull <model>`, and set:
+
+```ini
+LLM_PROVIDER=openai-compatible
+LLM_MODEL=<the name shown by `ollama list`>
+LLM_REASONING_EFFORT=none
+# Only with Docker: how the container reaches Ollama on your machine.
+LLM_BASE_URL=http://host.docker.internal:11434/v1
+```
+
+Every figure in this README comes from `gemma4:12b-mlx` on a Mac. Mind the memory: six articles of context are 2,000 to 6,000 tokens, and on a 24 GB Mac a 27B model quantized to 4 bits (18 GB) ran out of memory at about 2,700. Any other server with the OpenAI API also works (LM Studio, llama.cpp, or Groq and OpenRouter, which have a free tier): set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`.
+
+### 4. Run it
+
+**Option A: Docker**
 
 ```bash
-LLM_PROVIDER=openai-compatible LLM_MODEL=<model from `ollama list`> LLM_REASONING_EFFORT=none \
-  uv run rgpd-rag ask "¿Con qué edad puede un menor dar su consentimiento en España?"
+docker compose run --rm api rgpd-rag index   # once: builds the image and indexes the corpus
+docker compose up -d                         # starts the database and the web
 ```
 
-Any server with the OpenAI API works: LM Studio, llama.cpp, or APIs with a free tier such as Groq or OpenRouter (set `LLM_BASE_URL` and `LLM_API_KEY`).
+Open **http://localhost:8000**.
 
-Mind the memory. Six articles of context are 2,000 to 6,000 tokens. On a 24 GB Mac, a 27B model quantized to 4 bits (18 GB) ran out of memory with contexts of about 2,700 tokens. A 12B one (`gemma4:12b-mlx`, 7.7 GB) fits with room to spare.
+The first `index` takes a few minutes: it builds the image and downloads the embedding model, which stays in a Docker volume for next time. To stop everything: `docker compose down` (the index is kept). After a `git pull`: `docker compose up -d --build`.
+
+**Option B: uv**
+
+```bash
+docker compose up -d db                      # only the database (PostgreSQL + pgvector)
+uv sync                                      # installs Python and the dependencies
+uv run --env-file .env rgpd-rag index        # once: indexes the corpus
+uv run --env-file .env rgpd-rag serve        # starts the web
+```
+
+Open **http://127.0.0.1:8000**.
+
+`--env-file .env` passes your settings to the program. Without it, the defaults apply: Claude, with no key.
+
+### 5. Check that it works
+
+- **In the web:** click one of the examples under the question. A line shows which step it's on, then the answer appears with numbered citations; each number opens the cited paragraph.
+- **The health check:** http://localhost:8000/api/health says `"ok": true` when the database is reachable and indexed.
+- **From the terminal:** `uv run --env-file .env rgpd-rag ask "¿Mi jefe puede leer mis correos?"`, or with Docker `docker compose run --rm api rgpd-rag ask "¿Mi jefe puede leer mis correos?"`.
+
+### If something fails
+
+| What you see | Why | What to do |
+|---|---|---|
+| `/api/health` says "La base de datos está vacía" | The corpus isn't indexed yet | Run the `index` command from step 4 |
+| The web says "El servicio de respuestas no está disponible ahora mismo" | The model can't be used: Ollama isn't running or can't be reached, or the Claude key is missing or wrong | Read the exact cause in the server log: the terminal running `serve`, or `docker compose logs api`. Then start Ollama, fix `LLM_BASE_URL` (with Docker, step 3) or set `ANTHROPIC_API_KEY` in `.env` |
+| The settings in `.env` seem ignored | With uv, the file is only read with `--env-file .env` | Add it to the command |
+| "port is already allocated" | Another program uses port 5433 or 8000 | Stop it, or change the port in `docker-compose.yml` |
+| The model runs out of memory | The context doesn't fit | Use a smaller model (12B instead of 27B) |
+
+### Other commands
+
+| Command | What it does |
+|---|---|
+| `rgpd-rag search "..."` | Retrieval only: which articles a question brings back. No model needed |
+| `rgpd-rag ask "..."` | One answer in the terminal, with its citations |
+| `rgpd-rag eval` | Retrieval evaluation (Hit@5 on `eval/questions.jsonl`) |
+| `rgpd-rag eval-answers --limit 10 --save` | Evaluation of the configured model's answers |
+| `rgpd-rag download` | Rebuilds the corpus from the BOE. Not needed: it ships with the package (`src/rgpd_rag/corpus/data/`) |
+| `rgpd-rag mcp` | The MCP server (below) |
+
+Prefix them with `uv run --env-file .env` or, in Docker, with `docker compose run --rm api`. The evaluations read `eval/`, which isn't in the Docker image: run them with uv from the repository root.
+
+The image runs as a non-root user and only contains the installed package. Re-indexing is atomic: if it fails half way, the previous index stays and the web keeps answering.
 
 ### MCP server
 
