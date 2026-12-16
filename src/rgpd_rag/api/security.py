@@ -8,7 +8,7 @@ Found with a local attack run against the API (see docs/security.md):
 - A NUL byte reached PostgreSQL, which rejects it, and the request failed with a 500.
 
 The Host header check (DNS rebinding) uses Starlette's `TrustedHostMiddleware`, set up in
-`api.py`.
+`app.py`.
 """
 
 from __future__ import annotations

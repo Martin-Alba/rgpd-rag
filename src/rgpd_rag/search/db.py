@@ -20,9 +20,9 @@ import psycopg
 from pgvector.psycopg import register_vector
 from psycopg_pool import ConnectionPool, PoolTimeout
 
-from .chunking import Chunk
-from .errors import DatabaseError
-from .models import Article
+from rgpd_rag.corpus.chunking import Chunk
+from rgpd_rag.errors import DatabaseError
+from rgpd_rag.models import Article
 
 
 def _register_vector(conn: psycopg.Connection) -> None:

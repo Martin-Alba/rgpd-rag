@@ -3,12 +3,12 @@ import json
 import httpx
 import pytest
 
-from rgpd_rag.agent import Researcher
+from rgpd_rag.answering.agent import Researcher
+from rgpd_rag.answering.pipeline import only_recitals, respond
+from rgpd_rag.corpus.ids import normalize_id
 from rgpd_rag.errors import ConfigError
-from rgpd_rag.ids import normalize_id
-from rgpd_rag.library import Library, format_read, format_search
 from rgpd_rag.models import Answer, Article, Citation, Segment, ToolCall
-from rgpd_rag.pipeline import only_recitals, respond
+from rgpd_rag.search.library import Library, format_read, format_search
 
 
 def art(id_: str, *paragraphs: str) -> Article:
@@ -264,7 +264,7 @@ def test_only_recitals():
 
 
 def test_openai_session_round_trip():
-    from rgpd_rag.openai_compatible import OpenAICompatibleGenerator
+    from rgpd_rag.llm.openai_compatible import OpenAICompatibleGenerator
 
     bodies = []
 
@@ -318,7 +318,7 @@ def test_claude_session_round_trip_through_the_sdk():
     import anthropic
     import httpx2
 
-    from rgpd_rag.generation import ClaudeGenerator
+    from rgpd_rag.llm.claude import ClaudeGenerator
 
     bodies = []
 

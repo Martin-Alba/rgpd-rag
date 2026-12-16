@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from rgpd_rag.sources import clean, load_corpus, parse_lopdgdd, parse_rgpd, save_corpus
+from rgpd_rag.corpus.boe import clean, load_corpus, parse_lopdgdd, parse_rgpd, save_corpus
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

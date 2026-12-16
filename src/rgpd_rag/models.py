@@ -58,8 +58,8 @@ class Answer:
     # Citations the model wrote that don't match any paragraph sent. Always empty with Claude
     # (the API builds the citations); with local models they are discarded here.
     invalid_citations: list[str] = field(default_factory=list)
-    # The pre-check (coverage.py) found the articles aren't enough: no answer was generated
-    # and `missing` explains what is missing.
+    # The pre-check (answering/coverage.py) found the articles aren't enough: no answer was
+    # generated and `missing` explains what is missing.
     insufficient: bool = False
     missing: str = ""
 
@@ -105,7 +105,7 @@ class AgentModel(Protocol):
 class LLM(AgentModel, Protocol):
     """A language model as the pipeline uses it: answer, pre-check and agent sessions.
 
-    Implemented by `ClaudeGenerator` (generation.py) and `OpenAICompatibleGenerator`.
+    Implemented by `ClaudeGenerator` (llm/claude.py) and `OpenAICompatibleGenerator`.
     """
 
     def answer(self, question: str, articles: list[Article]) -> Answer: ...

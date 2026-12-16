@@ -15,13 +15,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from .agent import Research, Researcher, Step
-from .config import AGENT_MODES, AgentMode
-from .coverage import Coverage, insufficient_answer, parse_coverage
-from .errors import ConfigError
-from .ids import is_recital, paragraph_index
-from .library import ArticleSource
-from .models import LLM, Answer, Article
+from rgpd_rag.answering.agent import Research, Researcher, Step
+from rgpd_rag.answering.coverage import Coverage, insufficient_answer, parse_coverage
+from rgpd_rag.config import AGENT_MODES, AgentMode
+from rgpd_rag.corpus.ids import is_recital, paragraph_index
+from rgpd_rag.errors import ConfigError
+from rgpd_rag.models import LLM, Answer, Article
+from rgpd_rag.search.library import ArticleSource
 
 T = TypeVar("T")
 
@@ -43,7 +43,7 @@ def only_recitals(answer: Answer) -> bool:
     return bool(cited) and all(is_recital(i) for i in cited)
 
 
-# Progress events, for the streaming endpoint (api.py) and the web UI. Each one is a small dict:
+# Progress events, for the streaming endpoint (api/app.py) and the web UI. Each one is a small dict:
 #   {"event": "stage", "stage": "search" | "check" | "agent" | "answer", "state": "running"}
 #   {"event": "stage", "stage": ..., "state": "done" | "discarded", "ms": 512.3, ...details}
 #       search: {"found": 6}   check: {"sufficient": True}   agent: {"rule": "RGPD-art-6.1"}

@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
-from rgpd_rag.api import create_app
+from rgpd_rag.api.app import create_app
 from rgpd_rag.errors import ModelTimeout
 from rgpd_rag.models import Answer, Citation, Segment, ToolCall
 

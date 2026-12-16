@@ -5,12 +5,12 @@ from dataclasses import dataclass, field
 import pytest
 from fastapi.testclient import TestClient
 
-from rgpd_rag.api import create_app
+from rgpd_rag.api.app import create_app
 from rgpd_rag.config import Settings, get_settings
 from rgpd_rag.errors import DatabaseError
-from rgpd_rag.library import Library
 from rgpd_rag.models import Article
-from rgpd_rag.retrieval import RetrievalResult
+from rgpd_rag.search.library import Library
+from rgpd_rag.search.retrieval import RetrievalResult
 
 
 def article(id_: str, *paragraphs: str) -> Article:

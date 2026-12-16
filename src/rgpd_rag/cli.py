@@ -10,15 +10,15 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .config import Settings, get_settings
-from .errors import ConfigError, RagError
+from rgpd_rag.config import Settings, get_settings
+from rgpd_rag.errors import ConfigError, RagError
 
 if TYPE_CHECKING:
-    from .services import Services
+    from rgpd_rag.services import Services
 
 
 def cmd_download(_: argparse.Namespace) -> None:
-    from .sources import build_corpus, save_corpus
+    from rgpd_rag.corpus.boe import build_corpus, save_corpus
 
     settings = get_settings()
     articles = build_corpus()
@@ -30,10 +30,10 @@ def cmd_download(_: argparse.Namespace) -> None:
 
 
 def cmd_index(_: argparse.Namespace) -> None:
-    from . import db
-    from .chunking import chunk_corpus
-    from .embeddings import Embedder
-    from .sources import load_corpus
+    from rgpd_rag.corpus.boe import load_corpus
+    from rgpd_rag.corpus.chunking import chunk_corpus
+    from rgpd_rag.search import db
+    from rgpd_rag.search.embeddings import Embedder
 
     settings = get_settings()
     articles = load_corpus(settings.corpus_path)
@@ -50,7 +50,7 @@ def cmd_index(_: argparse.Namespace) -> None:
 
 @contextmanager
 def _services(settings: Settings) -> Iterator[Services]:
-    from .services import open_services
+    from rgpd_rag.services import open_services
 
     services = open_services(settings)
     try:
@@ -84,7 +84,7 @@ def cmd_search(args: argparse.Namespace) -> None:
 
 
 def cmd_ask(args: argparse.Namespace) -> None:
-    from .pipeline import respond
+    from rgpd_rag.answering.pipeline import respond
 
     settings = get_settings()
     t = time.perf_counter()
@@ -132,7 +132,7 @@ def _short_args(args: dict) -> str:
 
 
 def cmd_eval(args: argparse.Namespace) -> None:
-    from .evaluate import evaluate, load_questions, to_markdown
+    from rgpd_rag.evaluation.retrieval import evaluate, load_questions, to_markdown
 
     settings = get_settings()
     questions = load_questions(_eval_file("questions.jsonl"))
@@ -152,9 +152,9 @@ def cmd_eval(args: argparse.Namespace) -> None:
 
 
 def cmd_eval_answers(args: argparse.Namespace) -> None:
-    from .evaluate import load_questions
-    from .evaluate_answers import evaluate_answers, pct, report_name, summary, to_markdown
-    from .providers import make_generator, model_name
+    from rgpd_rag.evaluation.answers import evaluate_answers, pct, report_name, summary, to_markdown
+    from rgpd_rag.evaluation.retrieval import load_questions
+    from rgpd_rag.llm.providers import make_generator, model_name
 
     settings = get_settings()
     questions = load_questions(_eval_file("questions.jsonl"))[: args.limit]
@@ -200,7 +200,7 @@ def cmd_eval_answers(args: argparse.Namespace) -> None:
 
 
 def cmd_mcp(_: argparse.Namespace) -> None:
-    from .mcp_server import main as run_mcp
+    from rgpd_rag.mcp_server import main as run_mcp
 
     run_mcp()
 
@@ -209,7 +209,7 @@ def cmd_serve(args: argparse.Namespace) -> None:
     import uvicorn
 
     uvicorn.run(
-        "rgpd_rag.api:create_app",
+        "rgpd_rag.api.app:create_app",
         factory=True,
         host=args.host,
         port=args.port,

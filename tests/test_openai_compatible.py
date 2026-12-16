@@ -10,8 +10,8 @@ from rgpd_rag.errors import (
     ModelUnavailable,
     RateLimited,
 )
+from rgpd_rag.llm.openai_compatible import OpenAICompatibleGenerator, build_context, parse_citations
 from rgpd_rag.models import Article
-from rgpd_rag.openai_compatible import OpenAICompatibleGenerator, build_context, parse_citations
 
 A33 = Article(
     id="RGPD-art-33",

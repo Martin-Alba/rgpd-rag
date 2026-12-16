@@ -1,4 +1,4 @@
-from rgpd_rag.chunking import chunk_article
+from rgpd_rag.corpus.chunking import chunk_article
 from rgpd_rag.models import Article
 
 

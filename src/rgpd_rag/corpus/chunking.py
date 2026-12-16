@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .models import Article
+from rgpd_rag.models import Article
 
 MAX_CHARS = 1200
 

@@ -9,15 +9,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from .config import Settings
-from .db import Database
-from .embeddings import Embedder
-from .errors import DatabaseError
-from .library import Library
-from .models import LLM
-from .providers import make_generator
-from .reranking import Reranker
-from .retrieval import Retriever
+from rgpd_rag.config import Settings
+from rgpd_rag.errors import DatabaseError
+from rgpd_rag.llm.providers import make_generator
+from rgpd_rag.models import LLM
+from rgpd_rag.search.db import Database
+from rgpd_rag.search.embeddings import Embedder
+from rgpd_rag.search.library import Library
+from rgpd_rag.search.reranking import Reranker
+from rgpd_rag.search.retrieval import Retriever
 
 
 @dataclass

@@ -14,9 +14,9 @@ from contextlib import contextmanager
 import anthropic
 from anthropic.types import MessageParam, ToolParam
 
-from .context import build_context
-from .coverage import CHECK_INSTRUCTION
-from .errors import (
+from rgpd_rag.answering.coverage import CHECK_INSTRUCTION
+from rgpd_rag.corpus.context import build_context
+from rgpd_rag.errors import (
     ConfigError,
     GenerationError,
     MissingCredentials,
@@ -24,7 +24,7 @@ from .errors import (
     ModelUnavailable,
     RateLimited,
 )
-from .models import Answer, Article, Citation, Segment, ToolCall
+from rgpd_rag.models import Answer, Article, Citation, Segment, ToolCall
 
 SYSTEM_PROMPT = """\
 Respondes preguntas sobre protección de datos en España a partir de los artículos del \
@@ -147,7 +147,7 @@ class ClaudeGenerator:
             return answer_question(self.client, self.model, question, articles)
 
     def check(self, question: str, articles: list[Article]) -> str:
-        """Asks whether the articles are enough (see coverage.py). Returns the raw text."""
+        """Asks whether the articles are enough (answering/coverage.py). Returns the raw text."""
         with claude_errors():
             response = self.client.messages.create(
                 model=self.model,

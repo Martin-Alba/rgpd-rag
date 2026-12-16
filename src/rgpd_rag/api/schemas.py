@@ -6,10 +6,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from .config import AgentMode, LLMProvider, RetrievalMode
-from .models import Article
-from .pipeline import Response
-from .text import ALLOWED_TEXT
+from rgpd_rag.answering.pipeline import Response
+from rgpd_rag.config import AgentMode, LLMProvider, RetrievalMode
+from rgpd_rag.models import Article
+from rgpd_rag.text import ALLOWED_TEXT
 
 
 class AskRequest(BaseModel):

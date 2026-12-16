@@ -1,7 +1,7 @@
 import pytest
 
-from rgpd_rag.db import Hit
-from rgpd_rag.retrieval import best_per_article, dedupe, referenced_ids, rrf
+from rgpd_rag.search.db import Hit
+from rgpd_rag.search.retrieval import best_per_article, dedupe, referenced_ids, rrf
 
 
 def test_dedupe_keeps_first_position():

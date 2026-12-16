@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from rgpd_rag.coverage import CHECK_INSTRUCTION, parse_coverage
+from rgpd_rag.answering.coverage import CHECK_INSTRUCTION, parse_coverage
+from rgpd_rag.answering.pipeline import respond
 from rgpd_rag.models import Answer, Article, Segment
-from rgpd_rag.pipeline import respond
 
 from .test_agent import FakeLibrary
 
@@ -80,7 +80,7 @@ def test_check_can_be_disabled():
 def test_local_check_reuses_the_answer_prompt_as_prefix():
     import httpx
 
-    from rgpd_rag.openai_compatible import OpenAICompatibleGenerator
+    from rgpd_rag.llm.openai_compatible import OpenAICompatibleGenerator
 
     bodies = []
 
@@ -106,7 +106,7 @@ def test_claude_check_through_the_sdk_with_a_mocked_api():
     import anthropic
     import httpx2
 
-    from rgpd_rag.generation import ClaudeGenerator
+    from rgpd_rag.llm.claude import ClaudeGenerator
 
     seen = {}
 
@@ -141,7 +141,7 @@ def test_claude_check_without_key_is_a_clear_error(monkeypatch):
     import anthropic
 
     from rgpd_rag.errors import MissingCredentials
-    from rgpd_rag.generation import ClaudeGenerator
+    from rgpd_rag.llm.claude import ClaudeGenerator
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)

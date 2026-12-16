@@ -24,18 +24,8 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .config import RetrievalMode, Settings, get_settings
-from .errors import (
-    ConfigError,
-    DatabaseError,
-    ModelTimeout,
-    ModelUnavailable,
-    RagError,
-    RateLimited,
-)
-from .pipeline import respond
-from .providers import model_name
-from .schemas import (
+from rgpd_rag.answering.pipeline import respond
+from rgpd_rag.api.schemas import (
     AskRequest,
     AskResponse,
     ErrorResponse,
@@ -43,9 +33,19 @@ from .schemas import (
     SearchArticle,
     SearchResponse,
 )
-from .security import BodySizeLimit, SecurityHeaders
-from .services import Services, check_index, open_services
-from .text import ALLOWED_TEXT
+from rgpd_rag.api.security import BodySizeLimit, SecurityHeaders
+from rgpd_rag.config import RetrievalMode, Settings, get_settings
+from rgpd_rag.errors import (
+    ConfigError,
+    DatabaseError,
+    ModelTimeout,
+    ModelUnavailable,
+    RagError,
+    RateLimited,
+)
+from rgpd_rag.llm.providers import model_name
+from rgpd_rag.services import Services, check_index, open_services
+from rgpd_rag.text import ALLOWED_TEXT
 
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger(__name__)

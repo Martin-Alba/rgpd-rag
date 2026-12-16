@@ -20,8 +20,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .ids import find_tags, is_recital
-from .models import Answer, Segment
+from rgpd_rag.corpus.ids import find_tags, is_recital
+from rgpd_rag.models import Answer, Segment
 
 CHECK_INSTRUCTION = """\
 No respondas todavía. Primero decide si los apartados anteriores permiten responder a la \

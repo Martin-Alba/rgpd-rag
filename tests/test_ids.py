@@ -1,6 +1,13 @@
 import pytest
 
-from rgpd_rag.ids import article_id, find_tags, is_recital, normalize_id, paragraph_index, tag
+from rgpd_rag.corpus.ids import (
+    article_id,
+    find_tags,
+    is_recital,
+    normalize_id,
+    paragraph_index,
+    tag,
+)
 from rgpd_rag.models import Article
 
 

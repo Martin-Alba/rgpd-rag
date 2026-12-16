@@ -12,8 +12,10 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from rgpd_rag import api
-from rgpd_rag.api import create_app
+from rgpd_rag.answering.pipeline import Response
+from rgpd_rag.api import app as api_app
+from rgpd_rag.api.app import create_app
+from rgpd_rag.api.security import MAX_BODY_BYTES
 from rgpd_rag.errors import (
     ConfigError,
     GenerationError,
@@ -21,11 +23,9 @@ from rgpd_rag.errors import (
     ModelUnavailable,
     RateLimited,
 )
-from rgpd_rag.library import Library
 from rgpd_rag.models import Answer, Segment
-from rgpd_rag.pipeline import Response
-from rgpd_rag.retrieval import RetrievalResult
-from rgpd_rag.security import MAX_BODY_BYTES
+from rgpd_rag.search.library import Library
+from rgpd_rag.search.retrieval import RetrievalResult
 from rgpd_rag.text import clean_text
 
 from .conftest import FakeServices
@@ -42,7 +42,7 @@ def fake_pipeline(monkeypatch):
         calls.append(question)
         return Response(Answer([Segment("Respuesta.")], "fake"), [], [])
 
-    monkeypatch.setattr(api, "respond", respond)
+    monkeypatch.setattr(api_app, "respond", respond)
     return calls
 
 
@@ -151,11 +151,11 @@ def test_generation_errors_do_not_leak_internals(client, monkeypatch, caplog):
     def respond(*args, **kwargs):
         raise GenerationError(f"No se pudo conectar con {INTERNAL_URL}. ¿Está en marcha?")
 
-    monkeypatch.setattr(api, "respond", respond)
-    with caplog.at_level(logging.WARNING, logger="rgpd_rag.api"):
+    monkeypatch.setattr(api_app, "respond", respond)
+    with caplog.at_level(logging.WARNING, logger="rgpd_rag.api.app"):
         r = client.post("/api/ask", json={"question": "¿Qué es un dato personal?"})
     assert r.status_code == 502
-    assert r.json() == {"detail": api.DEFAULT_ERROR}
+    assert r.json() == {"detail": api_app.DEFAULT_ERROR}
     assert "10.20.30.40" not in r.text
     assert INTERNAL_URL in caplog.text  # the operator still sees the cause
 
@@ -168,10 +168,10 @@ def test_known_errors_get_their_own_status_and_message(client, monkeypatch, erro
     def respond(*args, **kwargs):
         raise error(f"detalle interno {INTERNAL_URL}")
 
-    monkeypatch.setattr(api, "respond", respond)
+    monkeypatch.setattr(api_app, "respond", respond)
     r = client.post("/api/ask", json={"question": "¿Qué es un dato personal?"})
     assert r.status_code == status
-    assert r.json() == {"detail": api.PUBLIC_ERRORS[status]}
+    assert r.json() == {"detail": api_app.PUBLIC_ERRORS[status]}
 
 
 # --------------------------------------------------------------------------- headers and page
@@ -217,7 +217,7 @@ def test_unhandled_errors_still_get_security_headers_and_no_internals(monkeypatc
     def respond(*args, **kwargs):
         raise KeyError("secret internal detail")
 
-    monkeypatch.setattr(api, "respond", respond)
+    monkeypatch.setattr(api_app, "respond", respond)
     app = create_app(services=FakeServices())
     client = TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False)
     r = client.post("/api/ask", json={"question": "¿Qué es un dato personal?"})

@@ -19,8 +19,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import RETRIEVAL_MODES, RetrievalMode
-from .retrieval import Retriever
+from rgpd_rag.config import RETRIEVAL_MODES, RetrievalMode
+from rgpd_rag.search.retrieval import Retriever
 
 MODES: tuple[RetrievalMode, ...] = RETRIEVAL_MODES
 KS = (1, 3, 5)
