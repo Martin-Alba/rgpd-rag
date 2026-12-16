@@ -20,19 +20,23 @@ jobs:
         with:
           persist-credentials: false
       # A real PostgreSQL with pgvector for tests/test_db.py (the other tests need no database).
-      # Started here, not as a service container, so the image pull can be retried: Docker Hub
-      # rate-limits anonymous pulls from shared runner IPs, which fails the pull about once a day.
-      - name: Start PostgreSQL (pgvector)
+      # Installed from the official PostgreSQL apt repository instead of a Docker image: Docker Hub
+      # rate-limits anonymous pulls from the shared runner IPs and fails the pull some days.
+      - name: Start PostgreSQL with pgvector
         run: |
-          image='pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061'
-          for attempt in 1 2 3 4 5; do
-            docker pull "$image" && break
-            echo "pull failed (attempt $attempt), retrying in 20 s"; sleep 20
-          done
-          docker run -d --name pg -p 5432:5432 \
-            -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=test "$image"
-          for _ in $(seq 1 30); do docker exec pg pg_isready -U test -q && exit 0; sleep 2; done
-          echo "PostgreSQL did not become ready"; docker logs pg; exit 1
+          set -eux
+          key=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -sSf -o "$key" https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          line="deb [signed-by=$key] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main"
+          echo "$line" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector
+          sudo pg_ctlcluster 16 main start || true  # the runner may already have it running
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE USER test WITH PASSWORD 'test' SUPERUSER"
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE test OWNER test"
+          for _ in $(seq 1 30); do pg_isready -h localhost -U test && exit 0; sleep 1; done
+          echo "PostgreSQL did not become ready"; exit 1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
