@@ -1,4 +1,4 @@
-"""Regression tests for the attacks from the local security run (README, "Security").
+"""Regression tests for the attacks from the local security run (docs/security.md).
 
 They use FastAPI's test client on fake services (conftest.py), with no database, models or
 key: everything checked here happens before retrieval, or with the pipeline replaced by a fake.

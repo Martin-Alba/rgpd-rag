@@ -2,7 +2,7 @@
 
 When the search doesn't bring the article that answers, the model tends to answer anyway with
 what it has (generic recitals, an article about a similar case…). Each sentence is properly
-cited, but the answer as a whole is misleading. See the README, "Evaluation > Answers".
+cited, but the answer as a whole is misleading. See docs/evaluation.md, "Answers".
 
 Before answering, a short call is made with the same articles and the question. The model has
 to name the paragraph that contains the rule that answers it (without that line, it's not
