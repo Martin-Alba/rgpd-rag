@@ -15,7 +15,7 @@ When retrieval misses the article that governs the question, a tool-using search
 - **Retrieval:** 84% Hit@5 on 32 questions asked in everyday words, with local `bge-m3` embeddings. Hybrid search and a reranker were measured too and made it worse, so they're off.
 - **Answers:** when retrieval finds the right article, the answer cites it (28 of 28). The agent recovers 3 of the 4 questions retrieval misses. No invented citations in the latest runs; any that appear are dropped by the code.
 - **Failure is measured, not hidden:** the evaluation also hides the right article on purpose, to check that the system warns instead of improvising. It warns in 24 of 32.
-- **Engineering:** 183 tests, including real PostgreSQL in CI; mypy; a typed API with OpenAPI; Docker; and a local security review turned into regression tests.
+- **Engineering:** 184 tests, including real PostgreSQL in CI; mypy; a typed API with OpenAPI; Docker; and a local security review turned into regression tests.
 - **Tested with:** a local 12B model (Gemma, via Ollama) for every figure here. The Claude path is covered by tests against a mocked API, not by real calls.
 
 Not legal advice. The app, the prompts and the answers are in Spanish, because the corpus is Spanish law and the Spanish text of EU law. Code and docs are in English.

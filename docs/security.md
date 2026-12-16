@@ -17,7 +17,7 @@ The API was attacked locally (2026-12-16): HTTP, the web UI in Chrome, the agent
 - **Control characters rejected.** A NUL byte reached PostgreSQL and caused a 500. Queries from the agent and MCP clients are cleaned as well.
 - **Generic generation errors.** Before, the response could include the model server's internal URL. The cause now goes to the server log only.
 - **Security headers:**
-  - a CSP that allows only the page's own inline script and style, by hash, as a second layer after escaping (checked in Chrome: an injected `<script>`, `onerror` or `javascript:` link is blocked);
+  - a CSP that allows scripts and styles only from the app itself (`main.js`, `style.css`) plus the one inline theme script by its hash, as a second layer after escaping (checked in Chrome: an injected `<script>`, `onerror` or `javascript:` link is blocked);
   - `nosniff`, `X-Frame-Options` and no `Server` header.
 - **Source links:** only `https://www.boe.es/` URLs become links.
 - **No third-party requests from the page:** the typeface (Public Sans, SIL Open Font License) is served by the app itself, and the CSP allows fonts only from it (`font-src 'self'`). Loading it from Google Fonts would send every visitor's IP address to Google, which a German court found contrary to the GDPR (LG München I, 2022).

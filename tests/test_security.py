@@ -181,16 +181,17 @@ def _sha256(text: str) -> str:
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
 
 
-def test_page_has_a_csp_that_allows_only_its_own_inline_code(client):
+def test_page_has_a_csp_that_allows_only_its_own_code(client):
     r = client.get("/")
     csp = r.headers["content-security-policy"]
-    # Every inline script and style block of the page, and nothing else, by hash.
+    # Scripts and styles from this server; the one inline script (the theme) by its hash.
     scripts = re.findall(r"<script>(.*?)</script>", r.text, re.S)
-    styles = re.findall(r"<style>(.*?)</style>", r.text, re.S)
-    assert len(scripts) == 2 and len(styles) == 1
-    assert f"script-src {' '.join(_sha256(s) for s in scripts)};" in csp
-    assert f"style-src {' '.join(_sha256(s) for s in styles)};" in csp
-    assert "<script src" not in r.text and "<link" not in r.text  # nothing loaded from outside
+    assert len(scripts) == 1 and "<style>" not in r.text
+    assert f"script-src 'self' {_sha256(scripts[0])};" in csp
+    assert "style-src 'self';" in csp
+    # Everything the page loads is its own: no other host, no protocol-relative URL.
+    loaded = re.findall(r'<(?:script|link)\b[^>]*\b(?:src|href)="([^"]*)"', r.text)
+    assert sorted(loaded) == ["/static/main.js", "/static/style.css"]
     assert "unsafe-inline" not in csp
     assert "default-src 'none'" in csp
     assert "frame-ancestors 'none'" in csp
@@ -206,9 +207,9 @@ def test_security_headers_on_every_response(client, path):
 
 def test_page_only_links_to_the_boe(client):
     # The sources' URLs come from the database; a javascript: URL must not become a link.
-    html = client.get("/").text
-    assert "BOE_URL.test(s.url)" in html
-    assert 'href="${esc(s.url)}"' in html
+    script = client.get("/static/main.js").text
+    assert "BOE_URL.test(s.url)" in script
+    assert 'href="${esc(s.url)}"' in script
 
 
 def test_unhandled_errors_still_get_security_headers_and_no_internals(monkeypatch):

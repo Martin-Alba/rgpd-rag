@@ -73,25 +73,27 @@ async def _too_large(scope: Scope, receive: Receive, send: Send) -> None:
 
 
 def page_csp(html: str) -> str:
-    """Content-Security-Policy for the page: only its own inline script and style, by hash.
+    """Content-Security-Policy for the page: scripts and styles only from this server.
 
-    The hashes are computed from the file when the app starts, so editing `index.html` doesn't
-    break the policy. Anything injected into the page (a `<script>`, an `onerror=`, a
-    `javascript:` link) is blocked by the browser even if escaping failed.
+    The page loads `/static/main.js` and `/static/style.css` ('self'). The one inline script
+    (the theme, which has to run before the first paint) is allowed by its hash, computed from the
+    file when the app starts, so editing `index.html` doesn't break the policy. Anything injected
+    into the page (a `<script>`, an `onerror=`, a `javascript:` link, a `style=`) is blocked by
+    the browser even if escaping failed.
     """
 
     def hashes(tag: str) -> str:
         blocks = re.findall(rf"<{tag}>(.*?)</{tag}>", html, re.S)
-        return " ".join(
-            "'sha256-" + base64.b64encode(hashlib.sha256(b.encode()).digest()).decode() + "'"
+        return "".join(
+            " 'sha256-" + base64.b64encode(hashlib.sha256(b.encode()).digest()).decode() + "'"
             for b in blocks
         )
 
     return "; ".join(
         [
             "default-src 'none'",
-            f"script-src {hashes('script')}",
-            f"style-src {hashes('style')}",
+            f"script-src 'self'{hashes('script')}",
+            f"style-src 'self'{hashes('style')}",
             "connect-src 'self'",
             "img-src 'self'",
             "font-src 'self'",
@@ -134,6 +136,10 @@ class SecurityHeaders:
                     headers[name] = value
                 if scope["path"] == "/":
                     headers["content-security-policy"] = self.csp
+                elif scope["path"].startswith("/static/"):
+                    # The file names don't change between versions: the browser checks with the
+                    # server (ETag, a 304 if unchanged) instead of using a stale copy.
+                    headers["cache-control"] = "no-cache"
             await send(message)
 
         try:
