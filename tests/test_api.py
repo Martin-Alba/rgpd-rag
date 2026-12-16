@@ -254,3 +254,13 @@ def test_static_font_is_served_and_allowed_by_the_csp():
     r = client.get("/static/fonts/PublicSans-wght.woff2")
     assert r.status_code == 200 and r.content[:4] == b"wOF2"
     assert "font-src 'self'" in client.get("/").headers["content-security-policy"]
+
+
+def test_page_assets_are_served_with_their_types():
+    client = _client(FakeServices())
+    css, js = client.get("/static/style.css"), client.get("/static/main.js")
+    assert css.status_code == 200 and css.headers["content-type"].startswith("text/css")
+    assert js.status_code == 200 and "javascript" in js.headers["content-type"]
+    # Same names in every version: the browser must revalidate instead of keeping an old copy.
+    assert css.headers["cache-control"] == js.headers["cache-control"] == "no-cache"
+    assert 'url("fonts/PublicSans-wght.woff2")' in css.text  # relative to /static/
