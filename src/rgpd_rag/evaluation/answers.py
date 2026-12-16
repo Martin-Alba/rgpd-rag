@@ -9,7 +9,7 @@ generates the answer with the configured model and measures:
 - **Cites the expected article:** of the questions where an expected article reached the
   context, % of answers that cite it. Separates model failures from retrieval failures.
 - **Latency** of generation (median and maximum).
-- **Context check** (`CONTEXT_CHECK`, see coverage.py): how many answers are flagged as
+- **Context check** (`CONTEXT_CHECK`, see answering/coverage.py): how many answers are flagged as
   "the articles aren't enough". When the expected article is in the context, it's a false
   alarm; when it isn't, it's a correct call.
 
@@ -29,13 +29,13 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
-from .agent import Research
-from .config import AgentMode
-from .errors import GenerationError
-from .evaluate import Question
-from .library import ArticleSource
-from .models import LLM, Answer
-from .pipeline import Response, respond
+from rgpd_rag.answering.agent import Research
+from rgpd_rag.answering.pipeline import Response, respond
+from rgpd_rag.config import AgentMode
+from rgpd_rag.errors import GenerationError
+from rgpd_rag.evaluation.retrieval import Question
+from rgpd_rag.models import LLM, Answer
+from rgpd_rag.search.library import ArticleSource
 
 
 @dataclass

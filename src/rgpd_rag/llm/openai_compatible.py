@@ -17,11 +17,17 @@ import re
 
 import httpx
 
-from .context import build_context
-from .coverage import CHECK_INSTRUCTION
-from .errors import ConfigError, GenerationError, ModelTimeout, ModelUnavailable, RateLimited
-from .ids import ID, paragraph_index
-from .models import Answer, Article, Citation, Segment, ToolCall
+from rgpd_rag.answering.coverage import CHECK_INSTRUCTION
+from rgpd_rag.corpus.context import build_context
+from rgpd_rag.corpus.ids import ID, paragraph_index
+from rgpd_rag.errors import (
+    ConfigError,
+    GenerationError,
+    ModelTimeout,
+    ModelUnavailable,
+    RateLimited,
+)
+from rgpd_rag.models import Answer, Article, Citation, Segment, ToolCall
 
 SYSTEM_PROMPT = """\
 Respondes preguntas sobre protección de datos en España a partir de los apartados del RGPD y \
@@ -143,7 +149,7 @@ class OpenAICompatibleGenerator:
         )
 
     def check(self, question: str, articles: list[Article]) -> str:
-        """Asks whether the articles are enough (see coverage.py). Returns the raw text."""
+        """Asks whether the articles are enough (answering/coverage.py). Returns the raw text."""
         # Same system prompt and context as the answer, with the instruction at the end: the
         # server reuses the already processed prefix (prefix cache) when generating the answer.
         body = self.build_request(question, articles)

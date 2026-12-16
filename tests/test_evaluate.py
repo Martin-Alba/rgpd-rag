@@ -1,7 +1,7 @@
 from types import SimpleNamespace as NS
 from typing import ClassVar
 
-from rgpd_rag.evaluate import Question, evaluate, first_hit
+from rgpd_rag.evaluation.retrieval import Question, evaluate, first_hit
 
 
 def test_first_hit():

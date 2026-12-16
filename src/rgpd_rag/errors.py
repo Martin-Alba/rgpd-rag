@@ -1,6 +1,6 @@
 """Errors raised on purpose by this package.
 
-They say what went wrong, not how to report it: the HTTP status codes are chosen in `api.py`.
+They say what went wrong, not how to report it: the HTTP status codes are chosen in `api/app.py`.
 Messages are in Spanish because they reach the user (web UI, CLI).
 """
 

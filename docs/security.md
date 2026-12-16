@@ -10,7 +10,7 @@ The API was attacked locally (2026-12-16): HTTP, the web UI in Chrome, the agent
 - **Prompt injection:** the agent can be steered from the question. The damage is contained: its tools only read the official text, ids are validated, and the rule it names has to be in an article it read.
 - **Abuse of the model:** it didn't reveal its prompt, invent citations or follow a false premise, and it refused a harmful request.
 
-**Fixed after the attack** (`src/rgpd_rag/security.py`, `api.py`, `text.py`):
+**Fixed after the attack** (`src/rgpd_rag/api/security.py`, `api/app.py`, `text.py`):
 
 - **Host header checked** (`ALLOWED_HOSTS`). Without this, a malicious page could reach the server on `localhost` through DNS rebinding and spend the API key.
 - **Request body limit of 16 KB.** Before, a 5 MB body was read in full. Validation errors no longer echo the input back.

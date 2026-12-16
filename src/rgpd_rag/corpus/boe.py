@@ -19,7 +19,7 @@ from pathlib import Path
 
 import httpx
 
-from .models import Article
+from rgpd_rag.models import Article
 
 RGPD_ID = "DOUE-L-2016-80807"
 LOPDGDD_ID = "BOE-A-2018-16673"

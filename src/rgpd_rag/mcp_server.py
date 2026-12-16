@@ -1,6 +1,6 @@
 """MCP server: the GDPR (RGPD) and the LOPDGDD as tools for any MCP client.
 
-Exposes `buscar` (search) and `leer` (read), the same tools the agent uses (`library.py`). It
+Exposes `buscar` (search) and `leer` (read), the same tools the agent uses (`search/library.py`). It
 doesn't expose "ask": the caller is already a model, and searching and reading the official
 text is all it needs. Tool names, descriptions and output stay in Spanish, like the corpus.
 
@@ -18,7 +18,7 @@ from collections.abc import Callable
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from .library import ArticleSource, format_read, format_search
+from rgpd_rag.search.library import ArticleSource, format_read, format_search
 
 INSTRUCTIONS = """\
 Texto oficial del RGPD (Reglamento (UE) 2016/679) y de la LOPDGDD (Ley Orgánica 3/2018, \
@@ -72,8 +72,8 @@ def _default_library() -> Callable[[], ArticleSource]:
 
     def get() -> ArticleSource:
         if "library" not in state:
-            from .config import get_settings
-            from .services import open_services
+            from rgpd_rag.config import get_settings
+            from rgpd_rag.services import open_services
 
             state["library"] = open_services(get_settings()).library()
         return state["library"]

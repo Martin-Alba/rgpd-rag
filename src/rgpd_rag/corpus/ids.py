@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from .models import Article
+from rgpd_rag.models import Article
 
 ID = r"(?:RGPD|LOPDGDD)-[A-Za-z0-9-]+"  # an id inside a text
 PARAGRAPH_TAG = rf"{ID}\.\d+"

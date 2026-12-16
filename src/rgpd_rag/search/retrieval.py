@@ -21,11 +21,11 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from .config import RetrievalMode
-from .db import Database, Hit
-from .embeddings import Embedder
-from .models import Article
-from .reranking import Reranker
+from rgpd_rag.config import RetrievalMode
+from rgpd_rag.models import Article
+from rgpd_rag.search.db import Database, Hit
+from rgpd_rag.search.embeddings import Embedder
+from rgpd_rag.search.reranking import Reranker
 
 RRF_K = 60
 CANDIDATES = 40  # chunks requested from each retriever

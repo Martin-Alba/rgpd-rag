@@ -5,14 +5,14 @@ import pytest
 
 from rgpd_rag.config import Settings
 from rgpd_rag.errors import ConfigError, GenerationError
-from rgpd_rag.evaluate import Question
-from rgpd_rag.evaluate_answers import evaluate_answers, report_name, summary, to_markdown
-from rgpd_rag.generation import ClaudeGenerator
-from rgpd_rag.library import Library
+from rgpd_rag.evaluation.answers import evaluate_answers, report_name, summary, to_markdown
+from rgpd_rag.evaluation.retrieval import Question
+from rgpd_rag.llm.claude import ClaudeGenerator
+from rgpd_rag.llm.openai_compatible import OpenAICompatibleGenerator
+from rgpd_rag.llm.providers import make_generator, model_name
 from rgpd_rag.models import Answer, Article, Citation, Segment
-from rgpd_rag.openai_compatible import OpenAICompatibleGenerator
-from rgpd_rag.providers import make_generator, model_name
-from rgpd_rag.retrieval import RetrievalResult
+from rgpd_rag.search.library import Library
+from rgpd_rag.search.retrieval import RetrievalResult
 
 SETTINGS = Settings(
     database_url="",

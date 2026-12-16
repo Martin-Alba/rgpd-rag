@@ -15,10 +15,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .context import build_context
-from .ids import article_id, find_tags, is_recital, normalize_id, paragraph_index
-from .library import ArticleSource, format_read, format_search
-from .models import AgentModel, Article, ToolCall
+from rgpd_rag.corpus.context import build_context
+from rgpd_rag.corpus.ids import article_id, find_tags, is_recital, normalize_id, paragraph_index
+from rgpd_rag.models import AgentModel, Article, ToolCall
+from rgpd_rag.search.library import ArticleSource, format_read, format_search
 
 MAX_READ_PER_CALL = 4
 MAX_CHOSEN = 6

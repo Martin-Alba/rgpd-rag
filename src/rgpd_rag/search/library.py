@@ -1,7 +1,7 @@
 """The two tools over the corpus: search articles and read them.
 
-They are used by the agent (`agent.py`) and the MCP server (`mcp_server.py`), so they return
-text meant for a model: `buscar` (search) only ids and titles (to keep the context small) and
+They are used by the agent (`answering/agent.py`) and the MCP server (`mcp_server.py`), so they
+return text meant for a model: `buscar` (search) only ids and titles (to keep the context small) and
 `leer` (read) the full text with a tag per paragraph, which is what gets cited.
 """
 
@@ -10,12 +10,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Protocol
 
-from .config import RetrievalMode
-from .context import build_context
-from .ids import normalize_id
-from .models import Article
-from .retrieval import Retriever
-from .text import clean_text
+from rgpd_rag.config import RetrievalMode
+from rgpd_rag.corpus.context import build_context
+from rgpd_rag.corpus.ids import normalize_id
+from rgpd_rag.models import Article
+from rgpd_rag.search.retrieval import Retriever
+from rgpd_rag.text import clean_text
 
 
 class ArticleSource(Protocol):

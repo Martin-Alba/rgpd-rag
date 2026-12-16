@@ -11,10 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeVar, get_args
 
-from .errors import ConfigError
+from rgpd_rag.errors import ConfigError
 
 # The corpus ships inside the package, so `index` works from an installed wheel or image too.
-CORPUS = Path(__file__).resolve().parent / "data" / "corpus.jsonl"
+CORPUS = Path(__file__).resolve().parent / "corpus" / "data" / "corpus.jsonl"
 
 RetrievalMode = Literal["keyword", "dense", "hybrid", "rerank"]
 LLMProvider = Literal["anthropic", "openai-compatible"]
@@ -38,10 +38,11 @@ class Settings:
     llm_model: str
     llm_api_key: str
     llm_reasoning_effort: str  # empty = not sent
-    context_check: bool  # check whether the articles are enough before answering (coverage.py)
-    agent: AgentMode  # see pipeline.py
+    # Check whether the articles are enough before answering (answering/coverage.py).
+    context_check: bool
+    agent: AgentMode  # see answering/pipeline.py
     agent_max_steps: int
-    # Host header values the API accepts (DNS rebinding protection). See security.py.
+    # Host header values the API accepts (DNS rebinding protection). See api/security.py.
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "[::1]")
 
 
@@ -78,7 +79,7 @@ def get_settings() -> Settings:
         corpus_path=Path(os.getenv("CORPUS_PATH", CORPUS)),
         top_k=_int("TOP_K", 6),
         # anthropic: Claude, with the API's native citations.
-        # openai-compatible: Ollama, LM Studio, Groq, OpenRouter… (see openai_compatible.py)
+        # openai-compatible: Ollama, LM Studio, Groq, OpenRouter… (see llm/openai_compatible.py)
         llm_provider=_choice("LLM_PROVIDER", "anthropic", LLM_PROVIDERS),
         llm_base_url=os.getenv("LLM_BASE_URL", "http://localhost:11434/v1"),
         llm_model=os.getenv("LLM_MODEL", ""),

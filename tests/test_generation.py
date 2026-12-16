@@ -2,7 +2,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from rgpd_rag.generation import FALLBACK_BETA, build_request, parse_response
+from rgpd_rag.llm.claude import FALLBACK_BETA, build_request, parse_response
 from rgpd_rag.models import Article
 
 ART = Article(
@@ -71,7 +71,7 @@ def test_missing_api_key_becomes_a_clear_error(monkeypatch):
     import pytest
 
     from rgpd_rag.errors import MissingCredentials
-    from rgpd_rag.generation import ClaudeGenerator
+    from rgpd_rag.llm.claude import ClaudeGenerator
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
@@ -87,7 +87,7 @@ def test_full_round_trip_through_the_sdk_with_a_mocked_api():
     import anthropic
     import httpx2
 
-    from rgpd_rag.generation import answer_question
+    from rgpd_rag.llm.claude import answer_question
 
     seen = {}
 
@@ -156,7 +156,7 @@ def test_claude_errors_keep_their_meaning(failure, error):
     import httpx2
 
     from rgpd_rag.errors import GenerationError
-    from rgpd_rag.generation import ClaudeGenerator
+    from rgpd_rag.llm.claude import ClaudeGenerator
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         if failure == "timeout":

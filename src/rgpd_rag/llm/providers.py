@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from .config import LLM_PROVIDERS, Settings
-from .errors import ConfigError
-from .generation import ClaudeGenerator
-from .models import LLM
-from .openai_compatible import OpenAICompatibleGenerator
+from rgpd_rag.config import LLM_PROVIDERS, Settings
+from rgpd_rag.errors import ConfigError
+from rgpd_rag.llm.claude import ClaudeGenerator
+from rgpd_rag.llm.openai_compatible import OpenAICompatibleGenerator
+from rgpd_rag.models import LLM
 
 
 def make_generator(settings: Settings) -> LLM:

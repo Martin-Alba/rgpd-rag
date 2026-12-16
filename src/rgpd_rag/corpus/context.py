@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from .ids import tag
-from .models import Article
+from rgpd_rag.corpus.ids import tag
+from rgpd_rag.models import Article
 
 
 def build_context(articles: list[Article]) -> str:

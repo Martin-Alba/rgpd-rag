@@ -14,11 +14,11 @@ from urllib.parse import quote
 import psycopg
 import pytest
 
-from rgpd_rag import db
-from rgpd_rag.chunking import chunk_corpus
-from rgpd_rag.db import Database
+from rgpd_rag.corpus.chunking import chunk_corpus
 from rgpd_rag.models import Article
-from rgpd_rag.retrieval import Retriever
+from rgpd_rag.search import db
+from rgpd_rag.search.db import Database
+from rgpd_rag.search.retrieval import Retriever
 
 URL = os.getenv("TEST_DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL is not set")

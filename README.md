@@ -67,7 +67,7 @@ per paragraph, and returns the answer in spans, each with the paragraphs that su
 
 ### Decisions and why
 
-- **Official BOE text, not PDFs or third-party sites.** The GDPR is downloaded from the XML published by the BOE (Spain's official gazette) and the LOPDGDD from its open data API, in the consolidated version. Both are split into articles, recitals and provisions, with paragraphs kept separate (`sources.py`).
+- **Official BOE text, not PDFs or third-party sites.** The GDPR is downloaded from the XML published by the BOE (Spain's official gazette) and the LOPDGDD from its open data API, in the consolidated version. Both are split into articles, recitals and provisions, with paragraphs kept separate (`corpus/boe.py`).
 - **Chunks are indexed, but the model gets the whole article.**
   - The embedding model only looks at about 512 tokens, and GDPR article 4 (definitions) is over 9,000 characters. So the index works on chunks, and each chunk is prefixed with its article's name: without it, «3. El plazo será de un mes» ("3. The deadline is one month") says nothing about the topic.
   - To answer, the full article is passed instead, so the model sees the rule and its exceptions together.
@@ -80,11 +80,11 @@ per paragraph, and returns the answer in spans, each with the paragraphs that su
 - **Claude or a local model, behind the same interface** (`LLM_PROVIDER`).
   - Models without native citations get each paragraph with a tag (`[RGPD-art-33.1]`) and copy it after each sentence.
   - When the answer comes back, the code checks that every tag exists in the context that was sent. Tags that don't are dropped and counted.
-  - The guarantee the API gives with Claude is given here by the code (`openai_compatible.py`).
-- **Pre-check: the model must point to the rule, not just say "enough"** (`coverage.py`).
+  - The guarantee the API gives with Claude is given here by the code (`llm/openai_compatible.py`).
+- **Pre-check: the model must point to the rule, not just say "enough"** (`answering/coverage.py`).
   - A bare yes/no didn't work: given six generic recitals, the model answered "yes".
   - Now it has to name the tag of the paragraph that states the rule. The code requires it to exist in the context and not to be a recital, since recitals explain the law but don't lay down the rule.
-- **The agent only runs when needed** (`agent.py`, `pipeline.py`).
+- **The agent only runs when needed** (`answering/agent.py`, `answering/pipeline.py`).
   - It runs when the check says the articles aren't enough, or when the answer relies only on recitals.
   - It researches but doesn't answer: it finishes by naming the rule, which is validated the same way as in the check. The answer is written by the same code as always.
   - Decisions and results in [`docs/agent-and-mcp.md`](docs/agent-and-mcp.md).
@@ -93,21 +93,19 @@ per paragraph, and returns the answer in spans, each with the paragraphs that su
 
 ### Code layout
 
-`src/rgpd_rag/`, from the bottom up. Each layer only imports the ones above it in this list; there are no import cycles.
+`src/rgpd_rag/`, from the bottom up. Each package only imports the ones above it in this list; there are no import cycles.
 
-| Module | What it does |
+| Package / module | What it does |
 |---|---|
 | `models.py`, `errors.py` | Shared data types (`Article`, `Answer`, `Citation`, `ToolCall`), the `LLM` and `AgentSession` interfaces, and the error hierarchy. No dependencies |
-| `config.py` | Settings from environment variables, validated at startup |
-| `ids.py`, `text.py`, `context.py` | Id and paragraph-tag format, input cleaning, the tagged context the model reads |
-| `sources.py`, `chunking.py`, `embeddings.py`, `db.py` | BOE parsing, chunks, local embeddings, PostgreSQL (`Database`: a connection pool, one connection per query) |
-| `retrieval.py`, `reranking.py`, `library.py` | Search (dense, keyword, hybrid, reranker, explicit references) and the search/read tools |
-| `coverage.py` | The pre-check: its instruction to the model and how its verdict is read |
-| `generation.py`, `openai_compatible.py`, `providers.py` | The two `LLM` implementations (Claude with native citations; OpenAI-compatible with tags checked in code) and the choice between them |
-| `agent.py`, `pipeline.py` | The search agent and the full path of a question |
+| `config.py`, `text.py` | Settings from environment variables, validated at startup; cleaning of user input |
+| `corpus/` | The legal texts: BOE download and parsing (`boe.py`), ids and paragraph tags, chunks, the tagged context the model reads, and the packaged corpus (`data/`) |
+| `search/` | PostgreSQL (`db.py`: a connection pool, one connection per query), local embeddings, search (dense, keyword, hybrid, reranker, explicit references) and the search/read tools (`library.py`) |
+| `answering/` | The pre-check (`coverage.py`), the search agent and the full path of a question (`pipeline.py`) |
+| `llm/` | The two `LLM` implementations (Claude with native citations; OpenAI-compatible with tags checked in code) and the choice between them |
 | `services.py` | Builds everything above from the settings, once, for every entry point |
-| `api.py` + `schemas.py` + `security.py`, `cli.py`, `mcp_server.py` | Entry points: HTTP API (`create_app`), command line, MCP server |
-| `evaluate.py`, `evaluate_answers.py` | Retrieval and answer evaluations |
+| `api/`, `cli.py`, `mcp_server.py` | Entry points: HTTP API and web UI (`app.py`, `schemas.py`, `security.py`, `static/`), command line, MCP server |
+| `evaluation/` | Retrieval and answer evaluations |
 
 ## Evaluation
 
@@ -186,7 +184,7 @@ uv run --env-file .env rgpd-rag serve                         # web UI at http:/
 uv run --env-file .env rgpd-rag eval-answers --limit 10 --save # answer eval
 ```
 
-The corpus (`src/rgpd_rag/data/corpus.jsonl`) ships with the package. To rebuild it from the BOE: `uv run rgpd-rag download`. The evaluations read `eval/`, so run them from the repository root.
+The corpus (`src/rgpd_rag/corpus/data/corpus.jsonl`) ships with the package. To rebuild it from the BOE: `uv run rgpd-rag download`. The evaluations read `eval/`, so run them from the repository root.
 
 ### Everything in Docker
 
