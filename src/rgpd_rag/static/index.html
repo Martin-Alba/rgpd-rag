@@ -96,6 +96,8 @@ const EXAMPLES = [
   "¿Qué dice el artículo 9 del RGPD sobre los datos de salud?",
 ];
 const $ = (id) => document.getElementById(id);
+// Only official BOE links: a javascript: URL in the data would otherwise run on click.
+const BOE_URL = /^https:\/\/www\.boe\.es\//;
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 for (const ex of EXAMPLES) {
@@ -164,7 +166,7 @@ function render(data) {
     return `<details class="source" id="src-${esc(s.id)}" ${n ? "open" : ""}>
       <summary>${n ? `<span class="num">${n}</span>` : ""}${esc(s.title)}
         <div class="ctx">${esc(s.context)}${n ? "" : " · no citado"}</div></summary>
-      ${paras}<a class="boe" href="${esc(s.url)}" target="_blank" rel="noopener">Ver en el BOE</a>
+      ${paras}${BOE_URL.test(s.url) ? `<a class="boe" href="${esc(s.url)}" target="_blank" rel="noopener">Ver en el BOE</a>` : ""}
     </details>`;
   }).join("");
 

@@ -26,6 +26,8 @@ class Settings:
     context_check: bool  # check whether the articles are enough before answering (coverage.py)
     agent: str  # off | fallback | always (pipeline.py)
     agent_max_steps: int
+    # Host header values the API accepts (DNS rebinding protection). See security.py.
+    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "::1")
 
 
 def get_settings() -> Settings:
@@ -50,4 +52,9 @@ def get_settings() -> Settings:
         # fallback: the agent only searches when the check says the articles aren't enough.
         agent=os.getenv("AGENT", "fallback"),
         agent_max_steps=int(os.getenv("AGENT_MAX_STEPS", "6")),
+        allowed_hosts=tuple(
+            h.strip()
+            for h in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,::1").split(",")
+            if h.strip()
+        ),
     )

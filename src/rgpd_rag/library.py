@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from . import db
 from .context import build_context
 from .retrieval import Retriever
+from .security import clean_text
 from .sources import Article
 
 _ID = re.compile(r"(RGPD|LOPDGDD)-(art|cons|da|df|dt|dd)(-[0-9a-z-]+)?")
@@ -52,11 +53,15 @@ class Library:
         self.exclude = set(exclude)
 
     def search(self, query: str, k: int = 6) -> list[Article]:
+        # Queries come from a model or an MCP client: drop control characters (NUL breaks
+        # PostgreSQL's full-text search).
+        query = clean_text(query)
         articles = self.retriever.retrieve(query, k + len(self.exclude), self.mode).articles
         return [a for a in articles if a.id not in self.exclude][:k]
 
     def read(self, refs: Iterable[str]) -> tuple[list[Article], list[str]]:
         """Returns the articles found and the references that don't match any."""
+        refs = [clean_text(ref) for ref in refs]
         pairs = list(dict.fromkeys((ref, normalize_id(ref)) for ref in refs))
         wanted = [i for _, i in pairs if i not in self.exclude]
         found = db.get_articles(self.retriever.conn, list(dict.fromkeys(wanted)))

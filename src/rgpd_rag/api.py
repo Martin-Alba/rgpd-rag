@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import db
 from .config import get_settings
@@ -19,14 +22,40 @@ from .pipeline import respond
 from .providers import Generator, make_generator, model_name
 from .reranking import Reranker
 from .retrieval import Retriever
+from .security import ALLOWED_TEXT, BodySizeLimit, SecurityHeaders
 
 STATIC = Path(__file__).parent / "static"
+log = logging.getLogger(__name__)
 
 app = FastAPI(
     title="RGPD RAG",
     description="Questions about the GDPR and Spain's LOPDGDD, citing the exact article.",
     version="0.1.0",
 )
+# The last one added runs first: headers on every response (errors included), then the Host
+# check (before reading the body), then the body size limit.
+app.add_middleware(BodySizeLimit)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=get_settings().allowed_hosts)
+app.add_middleware(SecurityHeaders, page=STATIC / "index.html")
+
+# What the user sees when generation fails. The real cause (which can include internal URLs
+# or the model server's own error text) goes to the server log only.
+PUBLIC_ERRORS = {
+    429: "Hay demasiadas peticiones al modelo. Inténtalo de nuevo en unos segundos.",
+    503: "El servicio de respuestas no está disponible ahora mismo.",
+    504: "El modelo ha tardado demasiado en responder. Inténtalo de nuevo.",
+}
+DEFAULT_ERROR = "No se ha podido generar la respuesta. Inténtalo de nuevo."
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Like FastAPI's default 422, but without echoing the input back."""
+    errors = [
+        {"loc": list(e.get("loc", ())), "msg": e.get("msg", ""), "type": e.get("type", "")}
+        for e in exc.errors()
+    ]
+    return JSONResponse({"detail": "La petición no es válida.", "errors": errors}, status_code=422)
 
 
 @lru_cache(maxsize=1)
@@ -50,7 +79,7 @@ def _generator() -> Generator:
 
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=3, max_length=500)
+    question: str = Field(min_length=3, max_length=500, pattern=ALLOWED_TEXT)
     k: int = Field(default=6, ge=1, le=12)
 
 
@@ -87,7 +116,7 @@ def health() -> dict:
 
 @app.get("/api/search")
 def search(
-    q: str = Query(min_length=3, max_length=500),
+    q: str = Query(min_length=3, max_length=500, pattern=ALLOWED_TEXT),
     k: int = Query(default=6, ge=1, le=20),
     mode: Literal["keyword", "dense", "hybrid", "rerank"] | None = None,
 ) -> dict:
@@ -119,7 +148,8 @@ def ask(body: AskRequest) -> dict:
                 settings.agent_max_steps,
             )
     except GenerationError as e:
-        raise HTTPException(e.status_code, str(e)) from e
+        log.warning("Generation failed (%s): %s", e.status_code, e)
+        raise HTTPException(e.status_code, PUBLIC_ERRORS.get(e.status_code, DEFAULT_ERROR)) from e
 
     answer, research = response.answer, response.research
     usage_in = answer.input_tokens + (research.input_tokens if research else 0)

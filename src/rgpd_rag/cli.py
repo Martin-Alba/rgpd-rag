@@ -214,7 +214,13 @@ def cmd_mcp(_: argparse.Namespace) -> None:
 def cmd_serve(args: argparse.Namespace) -> None:
     import uvicorn
 
-    uvicorn.run("rgpd_rag.api:app", host=args.host, port=args.port, reload=args.reload)
+    uvicorn.run(
+        "rgpd_rag.api:app",
+        host=args.host,
+        port=args.port,
+        reload=args.reload,
+        server_header=False,  # don't advertise the server software
+    )
 
 
 def main() -> None:
